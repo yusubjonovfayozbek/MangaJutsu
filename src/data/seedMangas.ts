@@ -16,7 +16,7 @@ export function createSeedMangas(): MangaSeries[] {
       id: 'sample-crimson-tokyo',
       title: 'Bo‘ron Shahri: Qizil Qilich',
       author: 'Kenji Takahashi',
-      genre: 'Shonen · Jangari',
+      genre: 'Сёнэн · Экшен',
       description:
         "Yomg'irli tungi Tokio tomlarida qadimiy qilich san'atini himoya qiluvchi yosh samurayning hikoyasi. Referens rasmi yordamida avtomatik ranglanadi.",
       coverUrl: coverBlade,
@@ -67,7 +67,7 @@ export function createSeedMangas(): MangaSeries[] {
       id: 'sample-sky-navigator',
       title: 'Aetherport: Bulutlar Yo‘lboshchisi',
       author: 'Hana Morimoto',
-      genre: 'Sarguzasht · Fantastika',
+      genre: 'Приключения · Научная фантастика',
       description:
         "Osmonda suzuvchi orollar va havo kemalari dunyosida yo'qolgan xaritani izlayotgan yosh uchuvchi qizning sayohati.",
       coverUrl: coverSky,
@@ -104,7 +104,7 @@ export function createSeedMangas(): MangaSeries[] {
       id: 'sample-manganinja-classic',
       title: 'MangaNinja Test To‘plami',
       author: 'MangaNinja Demo',
-      genre: 'Referens · Nuqtali nazorat',
+      genre: 'Экшен · Сверхъестественное',
       description:
         "Asl MangaNinja loyihasining o'zidan olingan chizma va referens namunasi — Nuqtali studiyada rang ko'chirishni sinab ko'rish uchun.",
       coverUrl: '/samples/manganinja_ref_yuji.png',

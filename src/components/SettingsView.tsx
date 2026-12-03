@@ -468,6 +468,46 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       </section>
 
+      {/* Supabase Cloud Database & Storage */}
+      <section className="rounded-2xl border border-white/[0.08] bg-[#121216] p-6 space-y-5">
+        <div className="flex items-center gap-2">
+          <Server className="h-4 w-4 text-rose-500" />
+          <h2 className="font-display text-lg font-semibold text-zinc-100">
+            Supabase Cloud Bazasi (Barcha foydalanuvchilar uchun)
+          </h2>
+        </div>
+        <p className="text-xs text-zinc-400">
+          Ranglangan sahifalar va mangalarni bulutda saqlang, shunda boshqa foydalanuvchilar ham saytga kirganda ularni qaytadan ranglamasdan tayyor holda o‘qiy oladi.
+        </p>
+
+        <div className="space-y-3">
+          <div>
+            <label className="block text-xs font-medium text-zinc-300 mb-1">
+              Supabase URL (Project URL)
+            </label>
+            <input
+              type="url"
+              value={settings.supabaseUrl || ''}
+              onChange={(e) => patch({ supabaseUrl: e.target.value })}
+              placeholder="https://xyzproject.supabase.co"
+              className="w-full rounded-lg border border-white/[0.1] bg-[#09090B] px-3.5 py-2.5 text-sm text-zinc-100 placeholder-zinc-500 focus:border-rose-500 focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-zinc-300 mb-1">
+              Supabase Anon / Public Key
+            </label>
+            <input
+              type="password"
+              value={settings.supabaseKey || ''}
+              onChange={(e) => patch({ supabaseKey: e.target.value })}
+              placeholder="eyJhbGciOi..."
+              className="w-full rounded-lg border border-white/[0.1] bg-[#09090B] px-3.5 py-2.5 text-sm text-zinc-100 placeholder-zinc-500 focus:border-rose-500 focus:outline-none"
+            />
+          </div>
+        </div>
+      </section>
+
       {/* Restore Sample Library */}
       <section className="flex items-center justify-between gap-4 rounded-2xl border border-white/[0.08] bg-[#121216] p-6">
         <div>

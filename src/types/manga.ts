@@ -72,6 +72,7 @@ export interface MangaSeries {
   createdAt: number;
   updatedAt: number;
   isSample?: boolean;
+  remoteMangaDexId?: string;
 }
 
 export interface AppSettings {
@@ -83,6 +84,8 @@ export interface AppSettings {
   cloudAiResolution: CloudAiResolution;
   binitdoxServerUrl: string;
   fjSuperResolution: boolean;
+  supabaseUrl: string;
+  supabaseKey: string;
   remoteServerUrl?: string;
   preserveSpeechBubbles: boolean;
   settingsVersion?: number;
@@ -115,8 +118,10 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   cloudAiResolution: '768',
   binitdoxServerUrl: '',
   fjSuperResolution: false,
+  supabaseUrl: '',
+  supabaseKey: '',
   preserveSpeechBubbles: true,
-  settingsVersion: 2,
+  settingsVersion: 3,
 };
 
 export const STYLE_PRESETS: Record<

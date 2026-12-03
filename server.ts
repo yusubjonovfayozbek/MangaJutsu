@@ -39,14 +39,391 @@ function buildProxiedImageUrl(rawUrl: string): string {
   return `/api/ru-manga/image?url=${encodeURIComponent(rawUrl)}`;
 }
 
-// 1. Search & Browse Russian Manga Catalog
+const TAG_NAME_RU_BY_ID: Record<string, string> = {
+  '391b0423-d847-456f-aff0-8b0cfc03066b': 'Экшен',
+  '423e2eae-a7a2-4a8b-ac03-a8351462d71d': 'Романтика',
+  'a3c67850-4684-404e-9b7f-c69850ee5da6': 'Юри',
+  '5920b825-4181-4a17-beeb-9918b0ff7a30': 'Яой',
+  'aafb99c1-7f60-43fa-b75f-fc9502ce29c7': 'Гарем',
+  '65761a2a-415e-47f3-bef2-a9dababba7a6': 'Обратный гарем',
+  '4d32cc48-9f00-4cca-9b5a-a839f0764984': 'Комедия',
+  'b9af3a63-f058-46de-a9a0-e0c13906197a': 'Драма',
+  '3b60b75c-a2d7-4860-ab56-05f391bb889c': 'Психология',
+  'cdad7e68-1419-41dd-bdce-27753074a640': 'Ужасы',
+  '07251805-a27e-4d59-b488-f0bfbec15168': 'Триллер',
+  'ee968100-4191-4968-93d3-f82d72be7e46': 'Детектив',
+  '256c8bd9-4904-4360-bf4f-508a76d67183': 'Научная фантастика',
+  'e5301a23-ebd9-49dd-a0cb-2add944c7fe9': 'Повседневность',
+  '69964a64-2f90-4d33-beeb-f3ed2875eb4c': 'Спорт',
+  '33771934-028e-4cb3-8744-691e866a923e': 'Исторический',
+  '5ca48985-9a9d-4bd8-be29-80dc0303db72': 'Криминал',
+  '799c202e-7daa-44eb-9cf7-8a3c0441531e': 'Боевые искусства',
+  'caaa44eb-cd40-4177-b930-79d3ef2afe87': 'Школа',
+  '87cc87cd-a395-47af-b27a-93258283bbc6': 'Приключения',
+  'cdc58593-87dd-415e-bbc0-2ec27bf404cc': 'Фэнтези',
+  'ace04997-f6bd-436e-b261-779182193d3d': 'Исекай',
+  'acc803a4-c95a-4c22-86fc-eb6b582d82a2': 'Уся',
+  'f8f62932-27da-4fe4-8ee1-6779a8c5edba': 'Трагедия',
+  '50880a9d-5440-4732-9afb-8f457127e836': 'Меха',
+  'b1e97889-25b4-4258-b28b-cd7f4d28ea9b': 'Философия',
+  'c8cbe35b-1b2b-4a3f-9c37-db84c4514856': 'Медицина',
+  '7064a261-a137-4d3a-8848-2d385de3a99c': 'Супергерои',
+  '81c836c9-914a-4eca-981a-560dad663e73': 'Махо-сёдзё',
+  'eabc5b4c-6aff-42f3-b657-3e90cbd00b75': 'Сверхъестественное',
+  'a1f53773-c69a-4ce5-8cab-fffcd90b1565': 'Магия',
+  'd7d1730f-6eb0-4ba6-9437-602cac38664c': 'Вампиры',
+  '39730448-9a5f-48a2-85b0-a70db87b1233': 'Демоны',
+  '81183756-1453-4c81-aa9e-f6e1b63be016': 'Самураи',
+  '489dd859-9b61-4c37-af75-5b18e88daafc': 'Ниндзя',
+  '5fff9cde-849c-4d78-aab0-0d52b2ee1d25': 'Выживание',
+  '9467335a-1b83-4497-9231-765337a00b96': 'Постапокалипсис',
+  '292e862b-2d17-4062-90a2-0356caa4ae27': 'Путешествия во времени',
+  '0bc90acb-ccc1-44ca-a34a-b9f3a73259d0': 'Реинкарнация',
+  'ac72833b-c4e9-4878-b9db-6c8a4a99444a': 'Военное',
+  '85daba54-a71c-4554-8a28-9901a8b0afad': 'Мафия',
+  'df33b754-73a3-4c54-80e6-1a74a8058539': 'Полиция',
+  '631ef465-9aba-4afb-b0fc-ea10efe274a8': 'Зомби',
+  '36fd93ea-e8b8-445e-b836-358f02b3d33d': 'Монстры',
+  'dd1f77c5-dea9-4e2b-97ae-224af09caf99': 'Девушки-монстры',
+  'd14322ac-4d6f-4e9b-afd9-629d5f4d8a41': 'Злодейка',
+  '3bb26d85-09d5-4d2e-880c-c34b974339e9': 'Призраки',
+  'e64f6742-c834-471d-8d72-dd51fc02b835': 'Инопланетяне',
+  '9438db5a-7e2a-4ac0-b39e-e0d95a34b8a8': 'Видеоигры',
+  '8c86611e-fab7-4986-9dec-d1a2f44acdd5': 'Виртуальная реальность',
+  'ea2bc92d-1c26-4930-9b7c-d5c0dc1b6869': 'Кулинария',
+  'f42fbf9e-188a-447b-9fdc-f19dc1e4d685': 'Музыка',
+  '92d6d951-ca5e-429c-ac78-451071cbf064': 'Офис',
+  'da2d50ca-3018-4cc0-ac7a-6b7d472a29ea': 'Хулиганы',
+  '2bd2e8d0-f146-434a-9b51-fc9ff2c5fe6a': 'Смена пола',
+  '9ab53f92-3eed-4e9b-903a-917c86035ee3': 'Кроссдрессинг',
+  'fad12b5e-68ba-460e-b933-9ae8318f5b65': 'Гяру',
+  '3de8c75d-8ee3-48ff-98ee-e20a65c86451': 'Животные',
+};
+
+const TAG_NAME_RU_BY_EN: Record<string, string> = {
+  Action: 'Экшен',
+  Romance: 'Романтика',
+  "Girls' Love": 'Юри',
+  "Boys' Love": 'Яой',
+  Harem: 'Гарем',
+  'Reverse Harem': 'Обратный гарем',
+  Comedy: 'Комедия',
+  Drama: 'Драма',
+  Psychological: 'Психология',
+  Horror: 'Ужасы',
+  Thriller: 'Триллер',
+  Mystery: 'Детектив',
+  'Sci-Fi': 'Научная фантастика',
+  'Slice of Life': 'Повседневность',
+  Sports: 'Спорт',
+  Historical: 'Исторический',
+  Crime: 'Криминал',
+  'Martial Arts': 'Боевые искусства',
+  'School Life': 'Школа',
+  Adventure: 'Приключения',
+  Fantasy: 'Фэнтези',
+  Isekai: 'Исекай',
+  Wuxia: 'Уся',
+  Tragedy: 'Трагедия',
+  Mecha: 'Меха',
+  Philosophical: 'Философия',
+  Medical: 'Медицина',
+  Superhero: 'Супергерои',
+  'Magical Girls': 'Махо-сёдзё',
+  Supernatural: 'Сверхъестественное',
+  Magic: 'Магия',
+  Vampires: 'Вампиры',
+  Demons: 'Демоны',
+  Samurai: 'Самураи',
+  Ninja: 'Ниндзя',
+  Survival: 'Выживание',
+  'Post-Apocalyptic': 'Постапокалипсис',
+  'Time Travel': 'Путешествия во времени',
+  Reincarnation: 'Реинкарнация',
+  Military: 'Военное',
+  Mafia: 'Мафия',
+  Police: 'Полиция',
+  Zombies: 'Зомби',
+  Monsters: 'Монстры',
+  'Monster Girls': 'Девушки-монстры',
+  Villainess: 'Злодейка',
+  Ghosts: 'Призраки',
+  Aliens: 'Инопланетяне',
+  'Video Games': 'Видеоигры',
+  'Virtual Reality': 'Виртуальная реальность',
+  Cooking: 'Кулинария',
+  Music: 'Музыка',
+  'Office Workers': 'Офис',
+  Delinquents: 'Хулиганы',
+  Genderswap: 'Смена пола',
+  Crossdressing: 'Кроссдрессинг',
+  Gyaru: 'Гяру',
+  Animals: 'Животные',
+  'Award Winning': 'Хит',
+  'Full Color': 'Цветная',
+  'Web Comic': 'Веб-комикс',
+  'Long Strip': 'Вебтун',
+  Adaptation: 'Адаптация',
+  Oneshot: 'Ваншот',
+  '4-Koma': 'Ёнкома',
+  Doujinshi: 'Додзинси',
+  Anthology: 'Антология',
+  Suggestive: 'Этти',
+};
+
+const MANGADEX_GENRE_ALLOWLIST = new Set(Object.keys(TAG_NAME_RU_BY_ID));
+
+const FANTASY_TAG_ID = 'cdc58593-87dd-415e-bbc0-2ec27bf404cc';
+const ISEKAI_TAG_ID = 'ace04997-f6bd-436e-b261-779182193d3d';
+
+const DIVERSE_GENRE_BUCKETS = [
+  'a3c67850-4684-404e-9b7f-c69850ee5da6', // Юри
+  '5920b825-4181-4a17-beeb-9918b0ff7a30', // Яой
+  '423e2eae-a7a2-4a8b-ac03-a8351462d71d', // Романтика
+  'aafb99c1-7f60-43fa-b75f-fc9502ce29c7', // Гарем
+  '3b60b75c-a2d7-4860-ab56-05f391bb889c', // Психология
+  'cdad7e68-1419-41dd-bdce-27753074a640', // Ужасы
+  '69964a64-2f90-4d33-beeb-f3ed2875eb4c', // Спорт
+  'ee968100-4191-4968-93d3-f82d72be7e46', // Детектив
+  '256c8bd9-4904-4360-bf4f-508a76d67183', // Научная фантастика
+  'b9af3a63-f058-46de-a9a0-e0c13906197a', // Драма
+  '391b0423-d847-456f-aff0-8b0cfc03066b', // Экшен
+  'e5301a23-ebd9-49dd-a0cb-2add944c7fe9', // Повседневность
+];
+
+const DEMOGRAPHIC_ALLOWLIST = new Set(['shounen', 'seinen', 'shoujo', 'josei']);
+
+interface RawMangaDexItem {
+  id: string;
+  attributes: {
+    title?: Record<string, string>;
+    altTitles?: Array<Record<string, string>>;
+    description?: Record<string, string>;
+    year?: number | null;
+    status?: string;
+    contentRating?: string;
+    originalLanguage?: string;
+    publicationDemographic?: string | null;
+    tags?: Array<{ id?: string; attributes?: { name?: Record<string, string> } }>;
+  };
+  relationships?: Array<{
+    type: string;
+    attributes?: { fileName?: string; name?: string };
+  }>;
+}
+
+function mapMangaDexItem(m: RawMangaDexItem, forcedGenreLabel?: string) {
+  const altRu = m.attributes.altTitles?.find((t) => t.ru)?.ru;
+  const titleObj = m.attributes.title ?? {};
+  const title =
+    altRu ||
+    titleObj.ru ||
+    titleObj.en ||
+    Object.values(titleObj)[0] ||
+    'Без названия';
+
+  const descObj = m.attributes.description ?? {};
+  const description =
+    descObj.ru ||
+    descObj.en ||
+    Object.values(descObj)[0] ||
+    'Русский перевод доступен для автоматической раскраски.';
+
+  const coverRel = m.relationships?.find((r) => r.type === 'cover_art');
+  const coverFile = coverRel?.attributes?.fileName;
+  const rawCover = coverFile
+    ? `https://uploads.mangadex.org/covers/${m.id}/${coverFile}.512.jpg`
+    : '';
+
+  const authorRel = m.relationships?.find((r) => r.type === 'author');
+  const author = authorRel?.attributes?.name || 'Неизвестный автор';
+
+  const tagSet = new Set<string>();
+  if (forcedGenreLabel) {
+    tagSet.add(forcedGenreLabel);
+  }
+  if (m.attributes.contentRating === 'suggestive') {
+    tagSet.add('Этти');
+  }
+  for (const t of m.attributes.tags ?? []) {
+    const byId = t.id ? TAG_NAME_RU_BY_ID[t.id] : undefined;
+    const enName = t.attributes?.name?.en || '';
+    const ruName =
+      byId ||
+      t.attributes?.name?.ru ||
+      TAG_NAME_RU_BY_EN[enName] ||
+      '';
+    if (ruName && ruName !== 'Хит' && ruName !== 'Адаптация') {
+      tagSet.add(ruName);
+    }
+    if (tagSet.size >= 3) break;
+  }
+
+  const tags = Array.from(tagSet).slice(0, 3);
+
+  return {
+    id: m.id,
+    title,
+    originalTitle: titleObj.en || titleObj['ja-ro'] || Object.values(titleObj)[0] || '',
+    description: description.slice(0, 360),
+    author,
+    year: m.attributes.year ?? null,
+    status: m.attributes.status ?? 'ongoing',
+    originalLanguage: m.attributes.originalLanguage ?? 'ja',
+    demographic: m.attributes.publicationDemographic ?? null,
+    genre: tags.length > 0 ? tags.join(' · ') : 'Манга',
+    coverUrl: rawCover ? buildProxiedImageUrl(rawCover) : '',
+  };
+}
+
+// 0. Auto-Populate Library with ALL Genres (Russian names: Юри, Яой, Этти, Романтика, Гарем, Экшен, Ужасы, Психология, Спорт, Детектив, Драма, Комедия, Фантастика, Повседневность, Исторический, Фэнтези)
+app.get('/api/ru-manga/auto-library', async (_req, res) => {
+  try {
+    const buckets: Array<{ label: string; tagId?: string; suggestiveOnly?: boolean }> = [
+      { label: 'Юри', tagId: 'a3c67850-4684-404e-9b7f-c69850ee5da6' },
+      { label: 'Яой', tagId: '5920b825-4181-4a17-beeb-9918b0ff7a30' },
+      { label: 'Этти', suggestiveOnly: true },
+      { label: 'Романтика', tagId: '423e2eae-a7a2-4a8b-ac03-a8351462d71d' },
+      { label: 'Гарем', tagId: 'aafb99c1-7f60-43fa-b75f-fc9502ce29c7' },
+      { label: 'Экшен', tagId: '391b0423-d847-456f-aff0-8b0cfc03066b' },
+      { label: 'Психология', tagId: '3b60b75c-a2d7-4860-ab56-05f391bb889c' },
+      { label: 'Ужасы', tagId: 'cdad7e68-1419-41dd-bdce-27753074a640' },
+      { label: 'Триллер', tagId: '07251805-a27e-4d59-b488-f0bfbec15168' },
+      { label: 'Детектив', tagId: 'ee968100-4191-4968-93d3-f82d72be7e46' },
+      { label: 'Драма', tagId: 'b9af3a63-f058-46de-a9a0-e0c13906197a' },
+      { label: 'Комедия', tagId: '4d32cc48-9f00-4cca-9b5a-a839f0764984' },
+      { label: 'Спорт', tagId: '69964a64-2f90-4d33-beeb-f3ed2875eb4c' },
+      { label: 'Научная фантастика', tagId: '256c8bd9-4904-4360-bf4f-508a76d67183' },
+      { label: 'Повседневность', tagId: 'e5301a23-ebd9-49dd-a0cb-2add944c7fe9' },
+      { label: 'Исторический', tagId: '33771934-028e-4cb3-8744-691e866a923e' },
+      { label: 'Школа', tagId: 'caaa44eb-cd40-4177-b930-79d3ef2afe87' },
+      { label: 'Фэнтези', tagId: 'cdc58593-87dd-415e-bbc0-2ec27bf404cc' },
+    ];
+
+    const results = await Promise.all(
+      buckets.map(async (b) => {
+        try {
+          const params = new URLSearchParams();
+          params.set('limit', '3');
+          params.append('availableTranslatedLanguage[]', 'ru');
+          params.append('includes[]', 'cover_art');
+          params.append('includes[]', 'author');
+          if (b.suggestiveOnly) {
+            params.append('contentRating[]', 'suggestive');
+          } else {
+            params.append('contentRating[]', 'safe');
+            params.append('contentRating[]', 'suggestive');
+          }
+          params.set('hasAvailableChapters', 'true');
+          if (b.tagId) {
+            params.append('includedTags[]', b.tagId);
+          }
+          if (b.label !== 'Фэнтези') {
+            params.append('excludedTags[]', ISEKAI_TAG_ID);
+          }
+          params.set('order[followedCount]', 'desc');
+
+          const r = await fetch(`${MANGADEX_API}/manga?${params.toString()}`, {
+            headers: { 'User-Agent': MANGADEX_UA },
+          });
+          if (!r.ok) return [] as ReturnType<typeof mapMangaDexItem>[];
+          const j = (await r.json()) as { data?: RawMangaDexItem[] };
+          return (j.data ?? []).map((item) => mapMangaDexItem(item, b.label));
+        } catch {
+          return [] as ReturnType<typeof mapMangaDexItem>[];
+        }
+      })
+    );
+
+    const seen = new Set<string>();
+    const items: ReturnType<typeof mapMangaDexItem>[] = [];
+    for (let round = 0; round < 3; round++) {
+      for (const list of results) {
+        const item = list[round];
+        if (item && !seen.has(item.id)) {
+          seen.add(item.id);
+          items.push(item);
+        }
+      }
+    }
+
+    return res.json({ items: items.slice(0, 36) });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Auto-library xatosi';
+    return res.status(502).json({ error: message });
+  }
+});
+
+// 1. Search & Browse Russian Manga Catalog (All Genres + Demographics)
 app.get('/api/ru-manga/catalog', async (req, res) => {
   try {
     const q = String(req.query.q ?? '').trim();
     const limit = Math.min(24, Math.max(1, Number(req.query.limit) || 18));
     const offset = Math.max(0, Number(req.query.offset) || 0);
-    const sort = String(req.query.sort ?? 'followedCount');
-    const bwOnly = String(req.query.bwOnly ?? 'true') === 'true';
+    const sort = String(req.query.sort ?? 'diverse');
+    const bwOnly = String(req.query.bwOnly ?? 'false') === 'true';
+    const rawTag = String(req.query.tag ?? '').trim();
+    const isEcchiFilter = rawTag === 'ecchi';
+    const validTag = MANGADEX_GENRE_ALLOWLIST.has(rawTag) ? rawTag : '';
+    const rawDemo = String(req.query.demographic ?? '').trim().toLowerCase();
+    const validDemo = DEMOGRAPHIC_ALLOWLIST.has(rawDemo) ? rawDemo : '';
+    const excludeFantasy = String(req.query.excludeFantasy ?? 'false') === 'true';
+
+    // Diverse multi-genre mix across all Russian genres
+    if (sort === 'diverse' && !validTag && !isEcchiFilter && !q) {
+      const bucketOffset = Math.floor(offset / limit) * 2;
+      const bucketResults = await Promise.all(
+        DIVERSE_GENRE_BUCKETS.map(async (tagId) => {
+          const params = new URLSearchParams();
+          params.set('limit', '3');
+          params.set('offset', String(bucketOffset));
+          params.append('availableTranslatedLanguage[]', 'ru');
+          params.append('includes[]', 'cover_art');
+          params.append('includes[]', 'author');
+          params.append('contentRating[]', 'safe');
+          params.append('contentRating[]', 'suggestive');
+          params.set('hasAvailableChapters', 'true');
+          params.append('includedTags[]', tagId);
+          params.append('excludedTags[]', ISEKAI_TAG_ID);
+          if (excludeFantasy || tagId !== '391b0423-d847-456f-aff0-8b0cfc03066b') {
+            params.append('excludedTags[]', FANTASY_TAG_ID);
+          }
+          if (bwOnly) {
+            params.append('originalLanguage[]', 'ja');
+          }
+          if (validDemo) {
+            params.append('publicationDemographic[]', validDemo);
+          }
+          params.set('order[followedCount]', 'desc');
+
+          const r = await fetch(`${MANGADEX_API}/manga?${params.toString()}`, {
+            headers: { 'User-Agent': MANGADEX_UA },
+          });
+          if (!r.ok) return [] as ReturnType<typeof mapMangaDexItem>[];
+          const j = (await r.json()) as { data?: RawMangaDexItem[] };
+          const forcedLabel = TAG_NAME_RU_BY_ID[tagId];
+          return (j.data ?? []).map((item) => mapMangaDexItem(item, forcedLabel));
+        })
+      );
+
+      const seen = new Set<string>();
+      const interleaved: ReturnType<typeof mapMangaDexItem>[] = [];
+      for (let round = 0; round < 3 && interleaved.length < limit; round++) {
+        for (const bucket of bucketResults) {
+          const item = bucket[round];
+          if (item && !seen.has(item.id)) {
+            seen.add(item.id);
+            interleaved.push(item);
+            if (interleaved.length >= limit) break;
+          }
+        }
+      }
+
+      return res.json({
+        total: Math.max(interleaved.length, 360),
+        items: interleaved,
+      });
+    }
 
     const params = new URLSearchParams();
     params.set('limit', String(limit));
@@ -54,12 +431,26 @@ app.get('/api/ru-manga/catalog', async (req, res) => {
     params.append('availableTranslatedLanguage[]', 'ru');
     params.append('includes[]', 'cover_art');
     params.append('includes[]', 'author');
-    params.append('contentRating[]', 'safe');
-    params.append('contentRating[]', 'suggestive');
+    if (isEcchiFilter) {
+      params.append('contentRating[]', 'suggestive');
+    } else {
+      params.append('contentRating[]', 'safe');
+      params.append('contentRating[]', 'suggestive');
+    }
     params.set('hasAvailableChapters', 'true');
 
     if (bwOnly) {
       params.append('originalLanguage[]', 'ja');
+    }
+    if (validTag) {
+      params.append('includedTags[]', validTag);
+    }
+    if (excludeFantasy && validTag !== FANTASY_TAG_ID && validTag !== ISEKAI_TAG_ID) {
+      params.append('excludedTags[]', FANTASY_TAG_ID);
+      params.append('excludedTags[]', ISEKAI_TAG_ID);
+    }
+    if (validDemo) {
+      params.append('publicationDemographic[]', validDemo);
     }
     if (q) {
       params.set('title', q);
@@ -85,68 +476,15 @@ app.get('/api/ru-manga/catalog', async (req, res) => {
 
     const json = (await upstream.json()) as {
       total?: number;
-      data?: Array<{
-        id: string;
-        attributes: {
-          title?: Record<string, string>;
-          altTitles?: Array<Record<string, string>>;
-          description?: Record<string, string>;
-          year?: number | null;
-          status?: string;
-          originalLanguage?: string;
-          tags?: Array<{ attributes?: { name?: Record<string, string> } }>;
-        };
-        relationships?: Array<{
-          type: string;
-          attributes?: { fileName?: string; name?: string };
-        }>;
-      }>;
+      data?: RawMangaDexItem[];
     };
 
-    const items = (json.data ?? []).map((m) => {
-      const altRu = m.attributes.altTitles?.find((t) => t.ru)?.ru;
-      const titleObj = m.attributes.title ?? {};
-      const title =
-        altRu ||
-        titleObj.ru ||
-        titleObj.en ||
-        Object.values(titleObj)[0] ||
-        'Без названия';
-
-      const descObj = m.attributes.description ?? {};
-      const description =
-        descObj.ru ||
-        descObj.en ||
-        Object.values(descObj)[0] ||
-        'Русский перевод доступен для автоматической раскраски.';
-
-      const coverRel = m.relationships?.find((r) => r.type === 'cover_art');
-      const coverFile = coverRel?.attributes?.fileName;
-      const rawCover = coverFile
-        ? `https://uploads.mangadex.org/covers/${m.id}/${coverFile}.512.jpg`
-        : '';
-
-      const authorRel = m.relationships?.find((r) => r.type === 'author');
-      const author = authorRel?.attributes?.name || 'Неизвестный автор';
-
-      const tags = (m.attributes.tags ?? [])
-        .map((t) => t.attributes?.name?.ru || t.attributes?.name?.en || '')
-        .filter(Boolean)
-        .slice(0, 3);
-
-      return {
-        id: m.id,
-        title,
-        originalTitle: titleObj.en || titleObj['ja-ro'] || Object.values(titleObj)[0] || '',
-        description: description.slice(0, 360),
-        author,
-        year: m.attributes.year ?? null,
-        status: m.attributes.status ?? 'ongoing',
-        originalLanguage: m.attributes.originalLanguage ?? 'ja',
-        genre: tags.length > 0 ? tags.join(' · ') : 'Манга · RU',
-        coverUrl: rawCover ? buildProxiedImageUrl(rawCover) : '',
-      };
-    });
+    const forcedLabel = isEcchiFilter
+      ? 'Этти'
+      : validTag
+      ? TAG_NAME_RU_BY_ID[validTag]
+      : undefined;
+    const items = (json.data ?? []).map((item) => mapMangaDexItem(item, forcedLabel));
 
     return res.json({
       total: json.total ?? items.length,
