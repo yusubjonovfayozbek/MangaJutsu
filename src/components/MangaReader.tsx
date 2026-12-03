@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  AlertCircle,
   ArrowLeft,
   ChevronLeft,
   ChevronRight,
@@ -10,6 +11,7 @@ import {
   Maximize2,
   Minimize2,
   Palette,
+  RotateCcw,
   Rows3,
   SlidersHorizontal,
   Square,
@@ -17,6 +19,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import type {
+  ColorEngineMode,
   ColorStylePreset,
   MangaChapter,
   MangaSeries,
@@ -31,12 +34,14 @@ interface MangaReaderProps {
   manga: MangaSeries;
   chapter: MangaChapter;
   initialPageIndex: number;
+  engineMode: ColorEngineMode;
   defaultReadingMode: ReadingMode;
   defaultDirection: ReadingDirection;
   onExit: () => void;
   onSwitchChapter: (chapterId: string) => void;
   onPageChanged: (chapterId: string, pageIndex: number) => void;
   onPrioritizePage: (mangaId: string, chapterId: string, pageId: string) => void;
+  onRetryPage: (mangaId: string, chapterId: string, pageId: string) => void;
   onRecolorChapter: (
     mangaId: string,
     chapterId: string,
@@ -53,12 +58,14 @@ export const MangaReader: React.FC<MangaReaderProps> = ({
   manga,
   chapter,
   initialPageIndex,
+  engineMode,
   defaultReadingMode,
   defaultDirection,
   onExit,
   onSwitchChapter,
   onPageChanged,
   onPrioritizePage,
+  onRetryPage,
   onRecolorChapter,
   onOpenPageInStudio,
 }) => {
@@ -168,7 +175,32 @@ export const MangaReader: React.FC<MangaReaderProps> = ({
         {colorMode === 'colored' && !page.coloredUrl && isProcessing && (
           <div className="absolute right-3 top-3 inline-flex items-center gap-2 rounded-lg bg-black/80 px-3 py-1.5 text-xs font-medium text-zinc-100 backdrop-blur-sm">
             <Loader2 className="h-3.5 w-3.5 animate-spin text-rose-500" />
-            <span>Sahifa ranglanmoqda...</span>
+            <span>
+              {engineMode === 'cloud-ai'
+                ? 'AI ranglanmoqda...'
+                : engineMode === 'binitdox'
+                ? 'GPU serverda ranglanmoqda...'
+                : 'Sahifa ranglanmoqda...'}
+            </span>
+          </div>
+        )}
+        {colorMode === 'colored' && !page.coloredUrl && page.status === 'error' && (
+          <div className="absolute right-3 top-3 flex items-center gap-2.5 rounded-lg border border-rose-500/40 bg-black/85 px-3 py-2 text-xs text-rose-200 backdrop-blur-sm max-w-sm">
+            <AlertCircle className="h-3.5 w-3.5 text-rose-400 shrink-0" />
+            <span className="truncate" title={page.errorMessage}>
+              {page.errorMessage || 'AI ranglashda xato'}
+            </span>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onRetryPage(manga.id, chapter.id, page.id);
+              }}
+              className="inline-flex items-center gap-1 rounded bg-rose-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-rose-500 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <RotateCcw className="h-3 w-3" />
+              <span>Qayta urinish</span>
+            </button>
           </div>
         )}
       </div>
@@ -453,9 +485,17 @@ export const MangaReader: React.FC<MangaReaderProps> = ({
                   </span>
                   <span>
                     {page.coloredUrl
-                      ? 'Rangli'
+                      ? page.coloredBy === 'cloud-ai'
+                        ? 'AI rangli'
+                        : page.coloredBy === 'binitdox'
+                        ? 'GPU rangli'
+                        : 'Rangli'
                       : page.status === 'processing'
-                      ? 'Ranglanmoqda...'
+                      ? engineMode === 'local'
+                        ? 'Ranglanmoqda...'
+                        : 'AI ranglanmoqda...'
+                      : page.status === 'error'
+                      ? 'Xato'
                       : 'Navbatda'}
                   </span>
                 </div>

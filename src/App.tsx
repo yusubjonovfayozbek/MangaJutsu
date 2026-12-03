@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Loader2 } from 'lucide-react';
 import type {
   AppSettings,
+  ColorEngineMode,
   ColorStylePreset,
   MangaChapter,
   MangaSeries,
@@ -215,7 +216,10 @@ export function App() {
           },
           points: job.page.points,
           engineMode: curSettings.engineMode,
-          remoteServerUrl: curSettings.remoteServerUrl,
+          cloudAiResolution: curSettings.cloudAiResolution,
+          binitdoxServerUrl: curSettings.binitdoxServerUrl,
+          fjSuperResolution: curSettings.fjSuperResolution,
+          fileName: job.page.name,
         });
 
         updateManga(job.manga.id, (m) => ({
@@ -234,6 +238,7 @@ export function App() {
                           width: result.width,
                           height: result.height,
                           processingMs: result.processingMs,
+                          coloredBy: result.coloredBy,
                           coloredAt: Date.now(),
                           status: 'done' as const,
                           errorMessage: undefined,
@@ -436,6 +441,21 @@ export function App() {
     chapterId: string,
     pageId: string
   ) => {
+    updateManga(mangaId, (m) => ({
+      ...m,
+      chapters: m.chapters.map((ch) =>
+        ch.id !== chapterId
+          ? ch
+          : {
+              ...ch,
+              pages: ch.pages.map((p) =>
+                p.id === pageId && p.status === 'error'
+                  ? { ...p, status: 'pending' as const, errorMessage: undefined }
+                  : p
+              ),
+            }
+      ),
+    }));
     priorityPageRef.current = { mangaId, chapterId, pageId };
     setIsQueueRunning(true);
   };
@@ -484,7 +504,8 @@ export function App() {
     pageId: string,
     coloredUrl: string,
     points: PointMatch[],
-    referenceUrl?: string
+    referenceUrl?: string,
+    coloredBy?: ColorEngineMode
   ) => {
     updateManga(mangaId, (m) => ({
       ...m,
@@ -501,7 +522,9 @@ export function App() {
                       ...p,
                       coloredUrl,
                       points,
+                      coloredBy: coloredBy ?? p.coloredBy,
                       status: 'done' as const,
+                      errorMessage: undefined,
                       coloredAt: Date.now(),
                     }
                   : p
@@ -593,6 +616,8 @@ export function App() {
         {activeView === 'queue' && (
           <QueueView
             mangas={mangas}
+            engineMode={settings.engineMode}
+            cloudAiResolution={settings.cloudAiResolution}
             isQueueRunning={isQueueRunning}
             activePageId={activePageId}
             onToggleQueue={() => setIsQueueRunning((v) => !v)}
@@ -675,6 +700,7 @@ export function App() {
           manga={activeReaderManga}
           chapter={activeReaderChapter}
           initialPageIndex={readerTarget?.pageIndex ?? 0}
+          engineMode={settings.engineMode}
           defaultReadingMode={settings.defaultReadingMode}
           defaultDirection={settings.defaultDirection}
           onExit={() => setReaderTarget(null)}
@@ -694,6 +720,7 @@ export function App() {
             }));
           }}
           onPrioritizePage={handlePrioritizePage}
+          onRetryPage={handlePrioritizePage}
           onRecolorChapter={handleRecolorChapter}
           onOpenPageInStudio={(mangaId, chapterId, pageId) => {
             setReaderTarget(null);

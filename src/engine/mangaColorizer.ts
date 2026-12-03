@@ -1,4 +1,10 @@
-import type { ColorStylePreset, MangaNinjaParams, PointMatch } from '../types/manga';
+import type {
+  CloudAiResolution,
+  ColorEngineMode,
+  ColorStylePreset,
+  MangaNinjaParams,
+  PointMatch,
+} from '../types/manga';
 
 type RGB = [number, number, number];
 
@@ -342,10 +348,40 @@ async function extractPaletteFromReference(referenceUrl: string): Promise<AnimeP
 }
 
 /**
- * MangaNinja Studio Local Colorization Engine
- * Multi-stage ink extraction, speech-bubble preservation, panel detection,
- * ink-bounded region segmentation, reference palette transfer, point-control
- * geodesic color diffusion, and anime cel-shaded compositing.
+ * Normalizes any page image URL (data URL, Vite asset, or /api/ru-manga/image proxy URL)
+ * into a clean JPEG Data URL sized for fast, crisp Neural AI inference.
+ */
+async function prepareImagePayload(
+  imageUrl: string,
+  maxDim = 1280
+): Promise<{ dataUrl: string; width: number; height: number }> {
+  const img = await loadImageElement(imageUrl);
+  const origW = img.naturalWidth || 768;
+  const origH = img.naturalHeight || 1024;
+  const scale = Math.min(1, maxDim / Math.max(origW, origH));
+  const width = Math.max(64, Math.round(origW * scale));
+  const height = Math.max(64, Math.round(origH * scale));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Rasmni AI uchun tayyorlashda canvas xatosi yuz berdi');
+  }
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, width, height);
+  ctx.drawImage(img, 0, 0, width, height);
+  const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
+  return { dataUrl, width, height };
+}
+
+/**
+ * MangaNinja Studio Colorization Engine
+ * Supports:
+ * 1. 'cloud-ai': Real Neural GAN ONNX colorization via sharky172/manga-light-colorizer (/api/colorize/cloud-ai)
+ * 2. 'binitdox': External BinitDOX/Manga-Colorizer or xiaogdgenuine/Manga-Colorization-FJ GPU server (/api/colorize/binitdox)
+ * 3. 'local': Offline fast client-side ink-preserving & point-guided colorizer
  */
 export async function colorizeMangaPage(
   targetUrl: string,
@@ -353,39 +389,101 @@ export async function colorizeMangaPage(
     referenceUrl?: string;
     params: MangaNinjaParams;
     points?: PointMatch[];
-    remoteServerUrl?: string;
-    engineMode?: 'local' | 'remote';
+    engineMode?: ColorEngineMode;
+    cloudAiResolution?: CloudAiResolution;
+    binitdoxServerUrl?: string;
+    fjSuperResolution?: boolean;
+    fileName?: string;
   }
-): Promise<{ coloredUrl: string; width: number; height: number; processingMs: number }> {
+): Promise<{
+  coloredUrl: string;
+  width: number;
+  height: number;
+  processingMs: number;
+  coloredBy: ColorEngineMode;
+}> {
   const start = performance.now();
-  const { referenceUrl, params, points = [], remoteServerUrl, engineMode = 'local' } = options;
+  const {
+    referenceUrl,
+    params,
+    points = [],
+    engineMode = 'cloud-ai',
+    cloudAiResolution = '768',
+    binitdoxServerUrl,
+    fjSuperResolution = false,
+    fileName = 'manga_page.jpg',
+  } = options;
 
-  // Optional remote MangaNinja GPU server path
-  if (engineMode === 'remote' && remoteServerUrl?.trim()) {
-    const response = await fetch('/api/remote-colorize', {
+  // 1. Default Real Neural AI path: sharky172/manga-light-colorizer
+  if (engineMode === 'cloud-ai') {
+    const payload = await prepareImagePayload(targetUrl, 1280);
+    const response = await fetch('/api/colorize/cloud-ai', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        remoteUrl: remoteServerUrl.trim(),
-        targetImage: targetUrl,
-        referenceImage: referenceUrl || targetUrl,
-        isLineart: params.isLineart,
-        denoiseSteps: params.denoiseSteps,
-        guidanceScaleRef: params.guidanceScaleRef,
-        guidanceScalePoint: params.guidanceScalePoint,
-        points,
+        imageDataUrl: payload.dataUrl,
+        inferSize: cloudAiResolution,
+        fileName,
       }),
     });
-    const result = (await response.json()) as { coloredImage?: string; error?: string };
+
+    const result = (await response.json().catch(() => ({}))) as {
+      coloredImage?: string;
+      error?: string;
+    };
+
     if (!response.ok || !result.coloredImage) {
-      throw new Error(result.error || "Tashqi MangaNinja server javob bermadi");
+      throw new Error(
+        result.error || "Sharky172 AI serveri javob bermadi. Qayta urinib ko'ring."
+      );
     }
+
     const outImg = await loadImageElement(result.coloredImage);
     return {
       coloredUrl: result.coloredImage,
-      width: outImg.naturalWidth,
-      height: outImg.naturalHeight,
+      width: outImg.naturalWidth || payload.width,
+      height: outImg.naturalHeight || payload.height,
       processingMs: Math.round(performance.now() - start),
+      coloredBy: 'cloud-ai',
+    };
+  }
+
+  // 2. External BinitDOX / Manga-Colorization-FJ GPU Server path
+  if (engineMode === 'binitdox') {
+    const trimmedUrl = binitdoxServerUrl?.trim() || '';
+    const payload = await prepareImagePayload(targetUrl, 1280);
+    const response = await fetch('/api/colorize/binitdox', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        remoteUrl: trimmedUrl,
+        imgName: fileName,
+        imgWidth: payload.width,
+        imgHeight: payload.height,
+        imgData: payload.dataUrl,
+        useSuperRes: fjSuperResolution,
+      }),
+    });
+
+    const result = (await response.json().catch(() => ({}))) as {
+      coloredImage?: string;
+      error?: string;
+    };
+
+    if (!response.ok || !result.coloredImage) {
+      throw new Error(
+        result.error ||
+          "BinitDOX / FJ GPU serveri javob bermadi. Sozlamalarda server manzilini tekshiring."
+      );
+    }
+
+    const outImg = await loadImageElement(result.coloredImage);
+    return {
+      coloredUrl: result.coloredImage,
+      width: outImg.naturalWidth || payload.width,
+      height: outImg.naturalHeight || payload.height,
+      processingMs: Math.round(performance.now() - start),
+      coloredBy: 'binitdox',
     };
   }
 
@@ -950,5 +1048,6 @@ export async function colorizeMangaPage(
     width: W,
     height: H,
     processingMs: Math.round(performance.now() - start),
+    coloredBy: 'local',
   };
 }

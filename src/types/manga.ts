@@ -8,6 +8,10 @@ export type ColorStylePreset =
 
 export type PageColorStatus = 'pending' | 'processing' | 'done' | 'error';
 
+export type ColorEngineMode = 'cloud-ai' | 'binitdox' | 'local';
+
+export type CloudAiResolution = '512' | '768' | '1024';
+
 export type ReadingMode = 'vertical' | 'single' | 'double';
 
 export type ReadingDirection = 'rtl' | 'ltr';
@@ -43,6 +47,7 @@ export interface MangaPage {
   points?: PointMatch[];
   coloredAt?: number;
   processingMs?: number;
+  coloredBy?: ColorEngineMode;
 }
 
 export interface MangaChapter {
@@ -74,9 +79,13 @@ export interface AppSettings {
   defaultStyle: ColorStylePreset;
   defaultReadingMode: ReadingMode;
   defaultDirection: ReadingDirection;
-  engineMode: 'local' | 'remote';
-  remoteServerUrl: string;
+  engineMode: ColorEngineMode;
+  cloudAiResolution: CloudAiResolution;
+  binitdoxServerUrl: string;
+  fjSuperResolution: boolean;
+  remoteServerUrl?: string;
   preserveSpeechBubbles: boolean;
+  settingsVersion?: number;
 }
 
 export interface QueueItem {
@@ -102,9 +111,12 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   defaultStyle: 'reference',
   defaultReadingMode: 'vertical',
   defaultDirection: 'rtl',
-  engineMode: 'local',
-  remoteServerUrl: '',
+  engineMode: 'cloud-ai',
+  cloudAiResolution: '768',
+  binitdoxServerUrl: '',
+  fjSuperResolution: false,
   preserveSpeechBubbles: true,
+  settingsVersion: 2,
 };
 
 export const STYLE_PRESETS: Record<

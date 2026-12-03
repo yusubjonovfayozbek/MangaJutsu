@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import type {
   AppSettings,
+  ColorEngineMode,
   ColorStylePreset,
   MangaNinjaParams,
   MangaSeries,
@@ -34,7 +35,8 @@ interface PointStudioViewProps {
     pageId: string,
     coloredUrl: string,
     points: PointMatch[],
-    referenceUrl?: string
+    referenceUrl?: string,
+    coloredBy?: ColorEngineMode
   ) => void;
 }
 
@@ -87,6 +89,12 @@ export const PointStudioView: React.FC<PointStudioViewProps> = ({
 
   const [previewUrl, setPreviewUrl] = useState<string | null>(
     selectedPage?.coloredUrl || null
+  );
+  const [studioEngine, setStudioEngine] = useState<ColorEngineMode>(
+    settings.engineMode
+  );
+  const [lastColoredBy, setLastColoredBy] = useState<ColorEngineMode | undefined>(
+    selectedPage?.coloredBy
   );
   const [isRunning, setIsRunning] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
@@ -154,10 +162,14 @@ export const PointStudioView: React.FC<PointStudioViewProps> = ({
         referenceUrl: referenceUrl || undefined,
         params,
         points,
-        engineMode: settings.engineMode,
-        remoteServerUrl: settings.remoteServerUrl,
+        engineMode: studioEngine,
+        cloudAiResolution: settings.cloudAiResolution,
+        binitdoxServerUrl: settings.binitdoxServerUrl,
+        fjSuperResolution: settings.fjSuperResolution,
+        fileName: selectedPage.name,
       });
       setPreviewUrl(res.coloredUrl);
+      setLastColoredBy(res.coloredBy);
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Ranglash vaqtida xatolik yuz berdi."
@@ -175,7 +187,8 @@ export const PointStudioView: React.FC<PointStudioViewProps> = ({
       selectedPage.id,
       previewUrl,
       points,
-      referenceUrl || undefined
+      referenceUrl || undefined,
+      lastColoredBy
     );
     setSavedNotice(true);
   };
@@ -414,11 +427,32 @@ export const PointStudioView: React.FC<PointStudioViewProps> = ({
         <div className="lg:col-span-4 rounded-2xl border border-white/[0.08] bg-[#121216] p-5 space-y-5">
           <div>
             <h2 className="text-sm font-semibold text-zinc-100">
-              3. MangaNinja sozlamalari
+              3. Ranglash dvigateli va sozlamalar
             </h2>
             <p className="mt-0.5 text-xs text-zinc-400">
               Bog‘langan nuqtalar: <span className="font-mono tabular-nums text-zinc-200">{points.length}</span> ta
             </p>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-medium text-zinc-300">
+              Ranglash dvigateli
+            </label>
+            <select
+              value={studioEngine}
+              onChange={(e) => setStudioEngine(e.target.value as ColorEngineMode)}
+              className="w-full rounded-lg border border-white/[0.1] bg-[#09090B] px-3 py-2 text-sm text-zinc-100 focus:border-rose-500 focus:outline-none"
+            >
+              <option value="cloud-ai">
+                Sharky172 AI — Avtomatik neyron tarmoq ({settings.cloudAiResolution}px)
+              </option>
+              <option value="binitdox">
+                BinitDOX / FJ GPU — Tashqi PyTorch serveri
+              </option>
+              <option value="local">
+                Ichki rejim — Nuqtali va referens palitrasi
+              </option>
+            </select>
           </div>
 
           {/* Style selector */}

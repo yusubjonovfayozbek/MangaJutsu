@@ -70,7 +70,26 @@ export async function loadSettings(): Promise<AppSettings> {
       const req = tx.objectStore(STORE_META).get('settings');
       req.onsuccess = () => {
         const stored = req.result?.value as Partial<AppSettings> | undefined;
-        resolve({ ...DEFAULT_APP_SETTINGS, ...(stored ?? {}) });
+        if (!stored) {
+          resolve(DEFAULT_APP_SETTINGS);
+          return;
+        }
+        const merged: AppSettings = {
+          ...DEFAULT_APP_SETTINGS,
+          ...stored,
+          binitdoxServerUrl: stored.binitdoxServerUrl || stored.remoteServerUrl || '',
+        };
+        if ((stored.settingsVersion ?? 1) < 2) {
+          const legacyMode = stored.engineMode as string | undefined;
+          merged.engineMode =
+            legacyMode === 'remote' && merged.binitdoxServerUrl
+              ? 'binitdox'
+              : 'cloud-ai';
+          merged.cloudAiResolution = stored.cloudAiResolution ?? '768';
+          merged.fjSuperResolution = Boolean(stored.fjSuperResolution);
+          merged.settingsVersion = 2;
+        }
+        resolve(merged);
       };
       req.onerror = () => resolve(DEFAULT_APP_SETTINGS);
     });

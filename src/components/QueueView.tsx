@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
 import {
+  AlertCircle,
   BookOpen,
   CheckCircle2,
   Loader2,
@@ -8,10 +9,16 @@ import {
   RotateCcw,
   SlidersHorizontal,
 } from 'lucide-react';
-import type { MangaSeries } from '../types/manga';
+import type {
+  CloudAiResolution,
+  ColorEngineMode,
+  MangaSeries,
+} from '../types/manga';
 
 interface QueueViewProps {
   mangas: MangaSeries[];
+  engineMode: ColorEngineMode;
+  cloudAiResolution: CloudAiResolution;
   isQueueRunning: boolean;
   activePageId: string | null;
   onToggleQueue: () => void;
@@ -25,6 +32,8 @@ interface QueueViewProps {
 
 export const QueueView: React.FC<QueueViewProps> = ({
   mangas,
+  engineMode,
+  cloudAiResolution,
   isQueueRunning,
   activePageId,
   onToggleQueue,
@@ -41,22 +50,32 @@ export const QueueView: React.FC<QueueViewProps> = ({
     let pending = 0;
     let processing = 0;
     let errors = 0;
+    let lastError = '';
     for (const m of mangas) {
       for (const ch of m.chapters) {
         for (const p of ch.pages) {
           total++;
           if (p.status === 'done' && p.coloredUrl) done++;
           else if (p.status === 'processing') processing++;
-          else if (p.status === 'error') errors++;
-          else pending++;
+          else if (p.status === 'error') {
+            errors++;
+            if (p.errorMessage) lastError = p.errorMessage;
+          } else pending++;
         }
       }
     }
-    return { total, done, pending, processing, errors };
+    return { total, done, pending, processing, errors, lastError };
   }, [mangas]);
 
   const progressPct =
     summary.total > 0 ? Math.round((summary.done / summary.total) * 100) : 0;
+
+  const activeEngineLabel =
+    engineMode === 'cloud-ai'
+      ? `Sharky172 AI (${cloudAiResolution}px)`
+      : engineMode === 'binitdox'
+      ? 'BinitDOX / FJ GPU'
+      : 'Tezkor ichki rejim';
 
   return (
     <div className="mx-auto max-w-[1400px] px-6 py-8 space-y-8">
@@ -67,7 +86,7 @@ export const QueueView: React.FC<QueueViewProps> = ({
             Avtomatik ranglash navbati
           </h1>
           <p className="mt-1.5 text-sm text-zinc-400">
-            Import qilingan barcha mangalar sahifama-sahifa avtomatik ranglanadi va kutubxonada saqlanadi.
+            Faol dvigatel: <span className="text-zinc-200 font-medium">{activeEngineLabel}</span> · Sahifalar ketma-ket ranglanadi va saqlanadi
           </p>
         </div>
 
@@ -97,7 +116,11 @@ export const QueueView: React.FC<QueueViewProps> = ({
               className="inline-flex items-center gap-2 rounded-lg border border-white/[0.12] px-4 py-2.5 text-sm font-medium text-zinc-200 hover:bg-white/[0.06] cursor-pointer whitespace-nowrap"
             >
               <RotateCcw className="h-4 w-4" />
-              <span>Hammasini qayta ranglash</span>
+              <span>
+                {engineMode === 'cloud-ai'
+                  ? 'Hammasini AI bilan qayta ranglash'
+                  : 'Hammasini qayta ranglash'}
+              </span>
             </button>
           )}
 
@@ -156,6 +179,15 @@ export const QueueView: React.FC<QueueViewProps> = ({
             style={{ width: `${progressPct}%` }}
           />
         </div>
+
+        {summary.errors > 0 && summary.lastError && (
+          <div className="flex items-start gap-2.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
+            <AlertCircle className="h-4 w-4 text-rose-400 shrink-0 mt-0.5" />
+            <span>
+              Oxirgi xatolik: {summary.lastError} — qayta urinish uchun sahifani yoki yuqoridagi tugmani bosing.
+            </span>
+          </div>
+        )}
       </div>
 
       {/* Per-Manga Chapters & Live Page Grids */}
@@ -212,9 +244,16 @@ export const QueueView: React.FC<QueueViewProps> = ({
                       return (
                         <div
                           key={page.id}
+                          title={
+                            page.status === 'error'
+                              ? page.errorMessage || "Qayta urinish uchun bosing"
+                              : undefined
+                          }
                           className={`group relative aspect-[3/4] overflow-hidden rounded-xl border transition-colors bg-zinc-950 ${
                             isActive
                               ? 'border-rose-500'
+                              : page.status === 'error'
+                              ? 'border-rose-500/50'
                               : 'border-white/[0.08] hover:border-white/[0.2]'
                           }`}
                         >
@@ -223,7 +262,9 @@ export const QueueView: React.FC<QueueViewProps> = ({
                             alt={page.name}
                             referrerPolicy="no-referrer"
                             onClick={() => {
-                              if (page.coloredUrl) {
+                              if (page.status === 'error') {
+                                onPrioritizePage(manga.id, chapter.id, page.id);
+                              } else if (page.coloredUrl) {
                                 onOpenReader(manga.id, chapter.id, page.index);
                               } else {
                                 onPrioritizePage(manga.id, chapter.id, page.id);
@@ -236,7 +277,7 @@ export const QueueView: React.FC<QueueViewProps> = ({
                             <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/55 backdrop-blur-[1px]">
                               <Loader2 className="h-5 w-5 animate-spin text-rose-500" />
                               <span className="mt-1.5 text-[11px] font-medium text-white">
-                                Ranglanmoqda
+                                {engineMode === 'local' ? 'Ranglanmoqda' : 'AI ranglanmoqda'}
                               </span>
                             </div>
                           )}
@@ -246,10 +287,16 @@ export const QueueView: React.FC<QueueViewProps> = ({
                             {page.status === 'done' && page.coloredUrl ? (
                               <span className="inline-flex items-center gap-1 text-emerald-400">
                                 <CheckCircle2 className="h-3 w-3" />
-                                {page.processingMs ? `${(page.processingMs / 1000).toFixed(1)}s` : 'Tayyor'}
+                                {page.coloredBy === 'cloud-ai'
+                                  ? 'AI'
+                                  : page.coloredBy === 'binitdox'
+                                  ? 'GPU'
+                                  : page.processingMs
+                                  ? `${(page.processingMs / 1000).toFixed(1)}s`
+                                  : 'Tayyor'}
                               </span>
                             ) : page.status === 'error' ? (
-                              <span className="text-rose-400">Xato</span>
+                              <span className="text-rose-400">Xato · Qayta</span>
                             ) : (
                               <span className="text-zinc-400">Kutilmoqda</span>
                             )}

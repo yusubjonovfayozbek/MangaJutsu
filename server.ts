@@ -14,7 +14,10 @@ app.get('/api/health', (_req, res) => {
   res.json({
     ok: true,
     engine: 'manganinja-studio',
-    remoteConfigured: Boolean(process.env.MANGANINJA_REMOTE_URL),
+    aiColorizer: 'sharky172/manga-light-colorizer',
+    remoteConfigured: Boolean(
+      process.env.BINITDOX_SERVER_URL || process.env.MANGANINJA_REMOTE_URL
+    ),
     russianApi: 'mangadex-ru',
   });
 });
@@ -349,95 +352,407 @@ app.get('/api/ru-manga/image', async (req, res) => {
   }
 });
 
-// Optional proxy for users connecting their own self-hosted MangaNinja Python/Gradio GPU server
-app.post('/api/remote-colorize', async (req, res) => {
+// --- URL & Image Validation Helpers ---
+const SHARKY_SPACE_ORIGIN = 'https://sharky172-manga-light-colorizer.hf.space';
+const DATA_IMAGE_REGEX = /^data:image\/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=\s]+)$/i;
+const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
+
+function isPrivateOrLocalHost(hostname: string): boolean {
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (
+    h === 'localhost' ||
+    h.endsWith('.localhost') ||
+    h === '0.0.0.0' ||
+    h === '::1' ||
+    h === '::' ||
+    h.startsWith('fc') ||
+    h.startsWith('fd') ||
+    h.startsWith('fe80')
+  ) {
+    return true;
+  }
+  const ipv4 = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4) {
+    const a = Number(ipv4[1]);
+    const b = Number(ipv4[2]);
+    if (a === 127 || a === 10 || a === 0) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+  }
+  return false;
+}
+
+function validateExternalGpuUrl(rawUrl: string): { ok: true; url: URL } | { ok: false; error: string } {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    return { ok: false, error: 'GPU server manzili kiritilmagan.' };
+  }
+  let parsed: URL;
   try {
-    const {
-      remoteUrl,
-      targetImage,
-      referenceImage,
-      isLineart = true,
-      denoiseSteps = 20,
-      guidanceScaleRef = 9,
-      guidanceScalePoint = 15,
-      points = [],
-    } = req.body ?? {};
+    parsed = new URL(trimmed);
+  } catch {
+    return {
+      ok: false,
+      error: "Server manzili noto'g'ri formatda. Masalan: https://xxxx.ngrok-free.app",
+    };
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return {
+      ok: false,
+      error: "Faqat http:// yoki https:// manzillar qo'llab-quvvatlanadi.",
+    };
+  }
+  if (isPrivateOrLocalHost(parsed.hostname)) {
+    return {
+      ok: false,
+      error: 'Ichki yoki lokal tarmoq manzillariga ulanish taqiqlangan. Ochiq ngrok/HTTPS manzil kiriting.',
+    };
+  }
+  return { ok: true, url: parsed };
+}
 
-    const endpoint = String(remoteUrl || process.env.MANGANINJA_REMOTE_URL || '').trim();
-    if (!endpoint) {
-      return res.status(400).json({
-        error: "Tashqi MangaNinja server manzili kiritilmagan.",
-      });
+function parseValidatedImageDataUrl(
+  rawDataUrl: unknown
+): { ok: true; mime: string; buffer: Buffer; normalizedDataUrl: string } | { ok: false; error: string } {
+  if (typeof rawDataUrl !== 'string') {
+    return { ok: false, error: "Rasm ma'lumoti yuborilmadi." };
+  }
+  const match = rawDataUrl.trim().match(DATA_IMAGE_REGEX);
+  if (!match) {
+    return {
+      ok: false,
+      error: "Faqat PNG, JPEG yoki WEBP formatidagi rasm qo'llab-quvvatlanadi.",
+    };
+  }
+  const subtype = match[1].toLowerCase() === 'jpg' ? 'jpeg' : match[1].toLowerCase();
+  const cleanB64 = match[2].replace(/\s+/g, '');
+  const buffer = Buffer.from(cleanB64, 'base64');
+  if (buffer.length === 0 || buffer.length > MAX_IMAGE_BYTES) {
+    return {
+      ok: false,
+      error: "Rasm hajmi bo'sh yoki 15 MB chegarasidan katta.",
+    };
+  }
+  return {
+    ok: true,
+    mime: `image/${subtype}`,
+    buffer,
+    normalizedDataUrl: `data:image/${subtype};base64,${cleanB64}`,
+  };
+}
+
+// --- 1. Free Cloud Neural GAN Colorizer (sharky172/manga-light-colorizer) ---
+app.post('/api/colorize/cloud-ai', async (req, res) => {
+  try {
+    const { imageDataUrl, inferSize = '768', fileName = 'manga_page.jpg' } = req.body ?? {};
+
+    const parsedImg = parseValidatedImageDataUrl(imageDataUrl);
+    if (!parsedImg.ok) {
+      return res.status(400).json({ error: parsedImg.error });
     }
 
-    let parsedUrl: URL;
-    try {
-      parsedUrl = new URL(endpoint);
-    } catch {
-      return res.status(400).json({
-        error: "Server manzili noto'g'ri formatda. Masalan: https://your-gpu-server/api/predict",
-      });
-    }
+    const sizeStr = String(inferSize);
+    const allowedSizes = new Set(['512', '768', '1024']);
+    const validSize = allowedSizes.has(sizeStr) ? Number(sizeStr) : 768;
 
-    if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
-      return res.status(400).json({
-        error: "Faqat http:// yoki https:// manzillar qo'llab-quvvatlanadi.",
-      });
-    }
+    const safeFileName = String(fileName)
+      .replace(/[^a-zA-Z0-9._-]/g, '_')
+      .slice(0, 64) || 'manga_page.jpg';
 
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 90000);
+    const timeout = setTimeout(() => controller.abort(), 120000);
 
     try {
-      const upstream = await fetch(parsedUrl.toString(), {
+      // Step 1: Upload page to Gradio Space
+      const form = new FormData();
+      const uint8 = new Uint8Array(parsedImg.buffer);
+      form.append('files', new Blob([uint8], { type: parsedImg.mime }), safeFileName);
+
+      const uploadRes = await fetch(`${SHARKY_SPACE_ORIGIN}/gradio_api/upload`, {
+        method: 'POST',
+        body: form,
+        signal: controller.signal,
+      });
+
+      if (!uploadRes.ok) {
+        const text = await uploadRes.text().catch(() => '');
+        return res.status(502).json({
+          error: `AI serverga rasm yuklab bo'lmadi (${uploadRes.status}): ${text.slice(0, 140)}`,
+        });
+      }
+
+      const uploadedPaths = (await uploadRes.json()) as unknown;
+      if (!Array.isArray(uploadedPaths) || typeof uploadedPaths[0] !== 'string') {
+        return res.status(502).json({
+          error: "AI server yuklangan fayl manzilini qaytarmadi.",
+        });
+      }
+
+      // Step 2: Queue inference on /colorize_image
+      const callRes = await fetch(`${SHARKY_SPACE_ORIGIN}/gradio_api/call/colorize_image`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         signal: controller.signal,
         body: JSON.stringify({
           data: [
-            referenceImage || targetImage,
-            targetImage,
-            denoiseSteps,
-            guidanceScaleRef,
-            guidanceScalePoint,
-            -1,
-            JSON.stringify(points.map((p: { refY: number; refX: number }) => [Math.round(p.refY * 512), Math.round(p.refX * 512)])),
-            JSON.stringify(points.map((p: { targetY: number; targetX: number }) => [Math.round(p.targetY * 512), Math.round(p.targetX * 512)])),
-            Boolean(isLineart),
+            {
+              path: uploadedPaths[0],
+              meta: { _type: 'gradio.FileData' },
+            },
+            validSize,
           ],
+        }),
+      });
+
+      if (!callRes.ok) {
+        const text = await callRes.text().catch(() => '');
+        return res.status(502).json({
+          error: `AI ranglash so'rovi rad etildi (${callRes.status}): ${text.slice(0, 140)}`,
+        });
+      }
+
+      const callJson = (await callRes.json()) as { event_id?: string };
+      if (!callJson.event_id) {
+        return res.status(502).json({
+          error: 'AI server event_id qaytarmadi.',
+        });
+      }
+
+      // Step 3: Read SSE stream until complete or error
+      const sseRes = await fetch(
+        `${SHARKY_SPACE_ORIGIN}/gradio_api/call/colorize_image/${encodeURIComponent(callJson.event_id)}`,
+        { signal: controller.signal }
+      );
+
+      if (!sseRes.ok) {
+        return res.status(502).json({
+          error: `AI natijasini olishda xato (${sseRes.status}).`,
+        });
+      }
+
+      const sseText = await sseRes.text();
+      const blocks = sseText.split(/\r?\n\r?\n/);
+      let completeDataRaw: string | null = null;
+      let errorDataRaw: string | null = null;
+
+      for (const block of blocks) {
+        const lines = block.split(/\r?\n/);
+        let eventName = '';
+        const dataLines: string[] = [];
+        for (const line of lines) {
+          if (line.startsWith('event:')) {
+            eventName = line.slice(6).trim();
+          } else if (line.startsWith('data:')) {
+            dataLines.push(line.slice(5).trim());
+          }
+        }
+        if (eventName === 'complete' && dataLines.length > 0) {
+          completeDataRaw = dataLines.join('\n');
+        } else if (eventName === 'error') {
+          errorDataRaw = dataLines.join('\n') || 'AI modeli xato qaytardi.';
+        }
+      }
+
+      if (errorDataRaw) {
+        return res.status(502).json({
+          error: `AI ranglash xatosi: ${errorDataRaw.slice(0, 180)}`,
+        });
+      }
+
+      if (!completeDataRaw) {
+        return res.status(502).json({
+          error: 'AI server tugallangan natija qaytarmadi. Birozdan so‘ng qayta urining.',
+        });
+      }
+
+      const parsedOutput = JSON.parse(completeDataRaw) as unknown[];
+      const imgObj = parsedOutput?.[0] as { url?: string; path?: string } | undefined;
+      const statusText = typeof parsedOutput?.[1] === 'string' ? parsedOutput[1] : '';
+
+      let outputUrl = imgObj?.url || '';
+      if (!outputUrl && imgObj?.path) {
+        outputUrl = `${SHARKY_SPACE_ORIGIN}/gradio_api/file=${imgObj.path}`;
+      }
+
+      if (!outputUrl) {
+        return res.status(502).json({
+          error: 'AI javobida ranglangan rasm manzili topilmadi.',
+        });
+      }
+
+      // Strictly confirm output image URL stays on sharky172 HF Space origin
+      let parsedOutUrl: URL;
+      try {
+        parsedOutUrl = new URL(outputUrl);
+      } catch {
+        return res.status(502).json({ error: 'Natija rasm manzili yaroqsiz.' });
+      }
+      if (parsedOutUrl.origin !== SHARKY_SPACE_ORIGIN) {
+        return res.status(502).json({ error: 'Ruxsat etilmagan natija manzili.' });
+      }
+
+      // Step 4: Download AI-colorized image & return as base64 Data URL
+      const outRes = await fetch(parsedOutUrl.toString(), {
+        signal: controller.signal,
+      });
+      if (!outRes.ok) {
+        return res.status(502).json({
+          error: `Ranglangan rasmni yuklab bo'lmadi (${outRes.status}).`,
+        });
+      }
+      const rawMime = (outRes.headers.get('content-type') || 'image/webp').split(';')[0].trim().toLowerCase();
+      const outMime =
+        rawMime === 'image/png' || rawMime === 'image/jpeg' || rawMime === 'image/webp'
+          ? rawMime
+          : 'image/webp';
+      const outBuf = Buffer.from(await outRes.arrayBuffer());
+      const coloredImage = `data:${outMime};base64,${outBuf.toString('base64')}`;
+
+      return res.json({
+        coloredImage,
+        statusText,
+        engine: 'sharky172/manga-light-colorizer',
+      });
+    } finally {
+      clearTimeout(timeout);
+    }
+  } catch (err) {
+    const isAbort = err instanceof Error && err.name === 'AbortError';
+    const message = isAbort
+      ? "AI server juda uzoq javob berdi (vaqt tugadi). Qayta urinib ko'ring."
+      : err instanceof Error
+      ? err.message
+      : 'AI server bilan ulanishda xatolik';
+    return res.status(502).json({ error: message });
+  }
+});
+
+// --- 2. BinitDOX/Manga-Colorizer & Manga-Colorization-FJ GPU Proxy ---
+app.post('/api/colorize/binitdox/ping', async (req, res) => {
+  try {
+    const rawEndpoint = String(
+      req.body?.remoteUrl || process.env.BINITDOX_SERVER_URL || ''
+    );
+    const check = validateExternalGpuUrl(rawEndpoint);
+    if (!check.ok) {
+      return res.status(400).json({ ok: false, error: check.error });
+    }
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 12000);
+    try {
+      const pingUrl = `${check.url.origin}/`;
+      const upstream = await fetch(pingUrl, {
+        headers: { 'ngrok-skip-browser-warning': 'true' },
+        signal: controller.signal,
+      });
+      const text = (await upstream.text().catch(() => '')).trim();
+      if (!upstream.ok) {
+        return res.status(upstream.status).json({
+          ok: false,
+          error: `GPU server xatosi (${upstream.status}): ${text.slice(0, 140)}`,
+        });
+      }
+      return res.json({
+        ok: true,
+        message: text.slice(0, 140) || 'GPU server faol va tayyor!',
+      });
+    } finally {
+      clearTimeout(timeout);
+    }
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : "GPU serverga ulanib bo'lmadi";
+    return res.status(502).json({ ok: false, error: message });
+  }
+});
+
+app.post('/api/colorize/binitdox', async (req, res) => {
+  try {
+    const {
+      remoteUrl,
+      imgName = 'page.jpg',
+      imgWidth = 768,
+      imgHeight = 1080,
+      imgData,
+      useSuperRes = false,
+    } = req.body ?? {};
+
+    const rawEndpoint = String(
+      remoteUrl || process.env.BINITDOX_SERVER_URL || ''
+    );
+    const check = validateExternalGpuUrl(rawEndpoint);
+    if (!check.ok) {
+      return res.status(400).json({ error: check.error });
+    }
+
+    const parsedImg = parseValidatedImageDataUrl(imgData);
+    if (!parsedImg.ok) {
+      return res.status(400).json({ error: parsedImg.error });
+    }
+
+    const basePath = check.url.pathname.replace(/\/+$/, '');
+    const targetEndpoint = basePath.endsWith('/colorize-image-data')
+      ? check.url.toString()
+      : `${check.url.origin}${basePath}/colorize-image-data`;
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 120000);
+
+    try {
+      const upstream = await fetch(targetEndpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'ngrok-skip-browser-warning': 'true',
+        },
+        signal: controller.signal,
+        body: JSON.stringify({
+          imgName: String(imgName).slice(0, 80),
+          imgWidth: Math.max(64, Math.min(4096, Number(imgWidth) || 768)),
+          imgHeight: Math.max(64, Math.min(4096, Number(imgHeight) || 1080)),
+          imgData: parsedImg.normalizedDataUrl,
+          useSuperRes: Boolean(useSuperRes),
         }),
       });
 
       if (!upstream.ok) {
         const text = await upstream.text().catch(() => '');
         return res.status(upstream.status).json({
-          error: `Tashqi MangaNinja server xatosi (${upstream.status}): ${text.slice(0, 180)}`,
+          error: `BinitDOX/FJ server xatosi (${upstream.status}): ${text.slice(0, 160)}`,
         });
       }
 
-      const payload = (await upstream.json()) as { data?: unknown[]; coloredImage?: string };
-      const firstOutput = Array.isArray(payload.data) ? payload.data[0] : payload.coloredImage;
+      const payload = (await upstream.json()) as {
+        colorImgData?: string;
+        msg?: string;
+      };
 
-      if (typeof firstOutput === 'string' && firstOutput.startsWith('data:image/')) {
-        return res.json({ coloredImage: firstOutput });
-      }
-      if (
-        firstOutput &&
-        typeof firstOutput === 'object' &&
-        'url' in firstOutput &&
-        typeof (firstOutput as { url?: unknown }).url === 'string'
-      ) {
-        return res.json({ coloredImage: (firstOutput as { url: string }).url });
+      if (!payload.colorImgData || typeof payload.colorImgData !== 'string') {
+        return res.status(502).json({
+          error: payload.msg || 'GPU server ranglangan rasm qaytarmadi.',
+        });
       }
 
-      return res.status(502).json({
-        error: "Tashqi server kutilgan rasm javobini qaytarmadi.",
+      const coloredImage = payload.colorImgData.startsWith('data:image/')
+        ? payload.colorImgData
+        : `data:image/png;base64,${payload.colorImgData}`;
+
+      return res.json({
+        coloredImage,
+        engine: 'binitdox',
       });
     } finally {
       clearTimeout(timeout);
     }
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Server ulanish xatosi';
+    const isAbort = err instanceof Error && err.name === 'AbortError';
+    const message = isAbort
+      ? 'BinitDOX/FJ GPU server vaqtida javob bermadi.'
+      : err instanceof Error
+      ? err.message
+      : 'GPU server ulanish xatosi';
     return res.status(502).json({ error: message });
   }
 });
