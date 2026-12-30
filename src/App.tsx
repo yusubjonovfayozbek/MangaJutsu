@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
+import type { User } from 'firebase/auth';
 import type {
   AppSettings,
   ColorEngineMode,
@@ -16,9 +17,25 @@ import {
   loadSettings,
   markSeeded,
   saveManga,
+  saveMangasBatch,
   saveSettings,
 } from './lib/storage';
 import { loadMangasFromSupabase, syncMangaToSupabase } from './lib/supabase';
+import {
+  signInWithGoogle,
+  signOutGoogle,
+  subscribeAuth,
+  testConnection,
+} from './lib/firebase';
+import {
+  fetchColoredPageFromDb,
+  fetchColoredPagesForChapter,
+  fetchManualMangasFromDb,
+  fetchSharedChapterPages,
+  sanitizeFirestoreId,
+  saveColoredPageToDb,
+  saveUploadedMangaToDb,
+} from './lib/coloredCache';
 import { createSeedMangas } from './data/seedMangas';
 import { colorizeMangaPage } from './engine/mangaColorizer';
 import { TopBar, type ActiveView } from './components/TopBar';
@@ -55,6 +72,25 @@ export function App() {
   const [isQueueRunning, setIsQueueRunning] = useState(true);
   const [activePageId, setActivePageId] = useState<string | null>(null);
   const [isAutoImporting, setIsAutoImporting] = useState(false);
+  const [autoImportProgress, setAutoImportProgress] = useState<{
+    loaded: number;
+    total: number;
+    isComplete: boolean;
+    isPaused: boolean;
+  }>({ loaded: 0, total: 0, isComplete: false, isPaused: false });
+  const [importTrigger, setImportTrigger] = useState(0);
+  const autoImportPausedRef = useRef(false);
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const forcedRecolorIdsRef = useRef<Set<string>>(new Set());
+
+  // Initialize Firebase connection probe and Auth listener
+  useEffect(() => {
+    testConnection().catch(() => {});
+    const unsub = subscribeAuth((user) => {
+      setAuthUser(user);
+    });
+    return unsub;
+  }, []);
 
   // Refs to keep background worker loop synchronized with latest state
   const mangasRef = useRef<MangaSeries[]>([]);
@@ -79,18 +115,34 @@ export function App() {
     let cancelled = false;
     (async () => {
       const loadedSettings = await loadSettings();
-      const [loadedMangas, supabaseMangas, seeded] = await Promise.all([
+      const [loadedMangas, supabaseMangas, manualDbMangas, seeded] = await Promise.all([
         loadAllMangas(),
         loadMangasFromSupabase(loadedSettings.supabaseUrl, loadedSettings.supabaseKey),
+        fetchManualMangasFromDb(),
         isSeeded(),
       ]);
 
       if (cancelled) return;
 
-      // Merge Supabase shared mangas with local IndexedDB mangas (prioritizing Supabase colored pages)
+      // Merge local IndexedDB + Supabase + Firestore manual uploaded mangas
       const mangaMap = new Map<string, MangaSeries>();
       for (const m of loadedMangas) {
         mangaMap.set(m.id, m);
+      }
+      for (const mm of manualDbMangas) {
+        const local = mangaMap.get(mm.id);
+        if (!local) {
+          mangaMap.set(mm.id, mm);
+        } else {
+          const chMap = new Map(local.chapters.map((c) => [c.id, c]));
+          for (const ch of mm.chapters) {
+            if (!chMap.has(ch.id)) {
+              local.chapters.push(ch);
+            }
+          }
+          local.chapters.sort((a, b) => a.number - b.number);
+          mangaMap.set(mm.id, local);
+        }
       }
       for (const sm of supabaseMangas) {
         const local = mangaMap.get(sm.id);
@@ -156,83 +208,197 @@ export function App() {
     };
   }, []);
 
-  // Automatically populate the main Library with Russian-translated mangas across ALL genres
+  // Automatically import ALL Russian-translated mangas across ALL genres (~5,906 titles)
   useEffect(() => {
     if (!isLoaded) return;
     let cancelled = false;
 
-    (async () => {
-      setIsAutoImporting(true);
-      try {
-        const res = await fetch('/api/ru-manga/auto-library');
-        if (!res.ok) return;
-        const json = (await res.json()) as {
-          items?: Array<{
-            id: string;
-            title: string;
-            author: string;
-            genre: string;
-            description: string;
-            coverUrl: string;
-          }>;
-        };
-        if (cancelled || !json.items || json.items.length === 0) return;
+    const SYNC_KEY = 'manganinja_all_ru_sync_v2';
+    const mergeRemoteBatch = (
+      remoteItems: Array<{
+        id: string;
+        title: string;
+        author: string;
+        genre: string;
+        description: string;
+        coverUrl: string;
+      }>,
+      orderBase: number
+    ) => {
+      if (remoteItems.length === 0) return;
+      const now = Date.now();
+      setMangas((prev) => {
+        const existingMap = new Map(prev.map((m) => [m.id, m]));
+        const toPersist: MangaSeries[] = [];
+        const added: MangaSeries[] = [];
 
-        const now = Date.now();
-        const remoteItems = json.items;
+        for (let i = 0; i < remoteItems.length; i++) {
+          const item = remoteItems[i];
+          const localId = `ru-${item.id}`;
+          const existing = existingMap.get(localId);
 
-        setMangas((prev) => {
-          const existingMap = new Map(prev.map((m) => [m.id, m]));
-          const toPersist: MangaSeries[] = [];
-          const added: MangaSeries[] = [];
-
-          for (let i = 0; i < remoteItems.length; i++) {
-            const item = remoteItems[i];
-            const localId = `ru-${item.id}`;
-            const existing = existingMap.get(localId);
-
-            if (existing) {
-              // Refresh genre to clean Russian & ensure remoteMangaDexId is linked
-              if (existing.genre !== item.genre || !existing.remoteMangaDexId) {
-                const upgraded: MangaSeries = {
-                  ...existing,
-                  genre: item.genre,
-                  remoteMangaDexId: item.id,
-                };
-                existingMap.set(localId, upgraded);
-                toPersist.push(upgraded);
-              }
-            } else {
-              const created: MangaSeries = {
-                id: localId,
+          if (existing) {
+            if (!existing.remoteMangaDexId || (existing.chapters.length === 0 && existing.genre !== item.genre)) {
+              const upgraded: MangaSeries = {
+                ...existing,
+                genre: item.genre || existing.genre,
                 remoteMangaDexId: item.id,
-                title: item.title,
-                author: item.author,
-                genre: item.genre,
-                description: item.description,
-                coverUrl: item.coverUrl,
-                referenceUrl: item.coverUrl,
-                params: {
-                  ...DEFAULT_MANGANINJA_PARAMS,
-                  style: settingsRef.current.defaultStyle,
-                  isLineart: true,
-                },
-                chapters: [],
-                createdAt: now - i * 1000,
-                updatedAt: now - i * 1000,
               };
-              added.push(created);
-              toPersist.push(created);
+              existingMap.set(localId, upgraded);
+              toPersist.push(upgraded);
+            }
+          } else {
+            const ts = now - (orderBase + i) * 10;
+            const created: MangaSeries = {
+              id: localId,
+              remoteMangaDexId: item.id,
+              title: item.title,
+              author: item.author,
+              genre: item.genre,
+              description: item.description,
+              coverUrl: item.coverUrl,
+              referenceUrl: item.coverUrl,
+              params: {
+                ...DEFAULT_MANGANINJA_PARAMS,
+                style: settingsRef.current.defaultStyle,
+                isLineart: true,
+              },
+              chapters: [],
+              createdAt: ts,
+              updatedAt: ts,
+            };
+            added.push(created);
+            toPersist.push(created);
+          }
+        }
+
+        if (toPersist.length > 0) {
+          saveMangasBatch(toPersist).catch(() => {});
+        }
+
+        const updatedExisting = prev.map((m) => existingMap.get(m.id) || m);
+        return added.length > 0 ? [...updatedExisting, ...added] : updatedExisting;
+      });
+    };
+
+    (async () => {
+      let savedSync: { offset?: number; total?: number; complete?: boolean } = {};
+      try {
+        savedSync = JSON.parse(localStorage.getItem(SYNC_KEY) || '{}') as {
+          offset?: number;
+          total?: number;
+          complete?: boolean;
+        };
+      } catch {
+        savedSync = {};
+      }
+
+      // Skip full re-scan if already synced ALL titles and local library is populated
+      const localRuCount = mangasRef.current.filter((m) => m.id.startsWith('ru-')).length;
+      if (savedSync.complete && savedSync.total && localRuCount >= savedSync.total * 0.9 && importTrigger === 0) {
+        setAutoImportProgress({
+          loaded: localRuCount,
+          total: savedSync.total,
+          isComplete: true,
+          isPaused: false,
+        });
+        return;
+      }
+
+      setIsAutoImporting(true);
+
+      try {
+        // Phase 1: quick diverse mix so all 18 Russian genres show immediately
+        if ((savedSync.offset ?? 0) === 0) {
+          const res = await fetch('/api/ru-manga/auto-library');
+          if (res.ok && !cancelled) {
+            const json = (await res.json()) as {
+              items?: Array<{
+                id: string;
+                title: string;
+                author: string;
+                genre: string;
+                description: string;
+                coverUrl: string;
+              }>;
+            };
+            if (json.items && json.items.length > 0) {
+              mergeRemoteBatch(json.items, 0);
             }
           }
+        }
 
-          if (toPersist.length > 0) {
-            toPersist.forEach((m) => saveManga(m).catch(() => {}));
+        // Phase 2: stream ALL Russian mangas 100 at a time from /api/ru-manga/all
+        const pageSize = 100;
+        let offset = importTrigger > 0 && savedSync.complete ? 0 : (savedSync.offset ?? 0);
+        let total = savedSync.total ?? 0;
+
+        while (!cancelled && offset < 10000) {
+          if (autoImportPausedRef.current) {
+            setAutoImportProgress({
+              loaded: offset,
+              total,
+              isComplete: false,
+              isPaused: true,
+            });
+            setIsAutoImporting(false);
+            return;
           }
 
-          const updatedExisting = prev.map((m) => existingMap.get(m.id) || m);
-          return added.length > 0 ? [...updatedExisting, ...added] : updatedExisting;
-        });
+          const res = await fetch(`/api/ru-manga/all?offset=${offset}&limit=${pageSize}`);
+          if (!res.ok) {
+            // Brief backoff on rate limit (429) or transient error, then retry once
+            if (res.status === 429) {
+              await new Promise((r) => setTimeout(r, 2500));
+              continue;
+            }
+            break;
+          }
+
+          const json = (await res.json()) as {
+            total?: number;
+            hasMore?: boolean;
+            items?: Array<{
+              id: string;
+              title: string;
+              author: string;
+              genre: string;
+              description: string;
+              coverUrl: string;
+            }>;
+          };
+          if (cancelled) break;
+
+          const items = json.items ?? [];
+          total = json.total ?? total;
+
+          if (items.length > 0) {
+            mergeRemoteBatch(items, 100 + offset);
+            offset += items.length;
+          }
+
+          const isComplete = !json.hasMore || items.length === 0 || offset >= total;
+          try {
+            localStorage.setItem(
+              SYNC_KEY,
+              JSON.stringify({ offset, total, complete: isComplete })
+            );
+          } catch {
+            // ignore storage quota errors
+          }
+
+          setAutoImportProgress({
+            loaded: Math.min(offset, total || offset),
+            total: total || offset,
+            isComplete,
+            isPaused: false,
+          });
+
+          if (isComplete) break;
+
+          // Polite pause between batches to avoid rate limits
+          await new Promise((r) => setTimeout(r, 350));
+        }
       } catch {
         // Keep existing library intact if offline
       } finally {
@@ -245,7 +411,29 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [isLoaded]);
+  }, [isLoaded, importTrigger]);
+
+  const handleToggleAutoImportPause = useCallback(() => {
+    if (autoImportPausedRef.current) {
+      autoImportPausedRef.current = false;
+      setAutoImportProgress((p) => ({ ...p, isPaused: false }));
+      setImportTrigger((v) => v + 1);
+    } else {
+      autoImportPausedRef.current = true;
+      setAutoImportProgress((p) => ({ ...p, isPaused: true }));
+    }
+  }, []);
+
+  const handleRestartFullImport = useCallback(() => {
+    autoImportPausedRef.current = false;
+    try {
+      localStorage.removeItem('manganinja_all_ru_sync_v2');
+    } catch {
+      // ignore
+    }
+    setAutoImportProgress({ loaded: 0, total: 0, isComplete: false, isPaused: false });
+    setImportTrigger((v) => v + 1);
+  }, []);
 
   // Helper to update a single manga in state and persist to IndexedDB + Supabase
   const updateManga = useCallback(
@@ -348,6 +536,66 @@ export function App() {
 
       try {
         const curSettings = settingsRef.current;
+        const isForcedRecolor = forcedRecolorIdsRef.current.has(job.page.id);
+        if (isForcedRecolor) {
+          forcedRecolorIdsRef.current.delete(job.page.id);
+        }
+
+        // STRICT DB-FIRST CHECK: Never run AI if the colored page already exists in Firestore DB or locally!
+        if (!isForcedRecolor) {
+          if (job.page.coloredUrl) {
+            updateManga(job.manga.id, (m) => ({
+              ...m,
+              chapters: m.chapters.map((ch) =>
+                ch.id !== job.chapter.id
+                  ? ch
+                  : {
+                      ...ch,
+                      pages: ch.pages.map((p) =>
+                        p.id === job.page.id
+                          ? { ...p, status: 'done' as const, errorMessage: undefined }
+                          : p
+                      ),
+                    }
+              ),
+            }));
+            return;
+          }
+
+          const cached = await fetchColoredPageFromDb(job.page.id);
+          if (cached && cached.coloredUrl) {
+            updateManga(job.manga.id, (m) => ({
+              ...m,
+              updatedAt: Date.now(),
+              chapters: m.chapters.map((ch) =>
+                ch.id !== job.chapter.id
+                  ? ch
+                  : {
+                      ...ch,
+                      pages: ch.pages.map((p) =>
+                        p.id === job.page.id
+                          ? {
+                              ...p,
+                              coloredUrl: cached.coloredUrl,
+                              width: cached.width,
+                              height: cached.height,
+                              processingMs: cached.processingMs,
+                              coloredBy: cached.coloredBy,
+                              fromDatabase: true,
+                              coloredAt: Date.now(),
+                              status: 'done' as const,
+                              errorMessage: undefined,
+                            }
+                          : p
+                      ),
+                    }
+              ),
+            }));
+            return;
+          }
+        }
+
+        // Not in DB yet -> colorize with AI once and immediately save to shared database!
         const result = await colorizeMangaPage(job.page.originalUrl, {
           referenceUrl: job.manga.referenceUrl,
           params: {
@@ -362,6 +610,25 @@ export function App() {
           fileName: job.page.name,
         });
 
+        let finalColoredUrl = result.coloredUrl;
+        // Persist to Firestore / Firebase Storage so future visitors fetch it straight from DB
+        const dbSave = await saveColoredPageToDb({
+          manga: job.manga,
+          chapterId: job.chapter.id,
+          pageId: job.page.id,
+          pageIndex: job.page.index,
+          originalUrl: job.page.originalUrl,
+          coloredDataUrl: result.coloredUrl,
+          coloredBy: result.coloredBy,
+          width: result.width,
+          height: result.height,
+          processingMs: result.processingMs,
+        }).catch(() => ({ saved: false, storedUrl: result.coloredUrl }));
+
+        if (dbSave.saved && dbSave.storedUrl) {
+          finalColoredUrl = dbSave.storedUrl;
+        }
+
         updateManga(job.manga.id, (m) => ({
           ...m,
           updatedAt: Date.now(),
@@ -374,11 +641,12 @@ export function App() {
                     p.id === job.page.id
                       ? {
                           ...p,
-                          coloredUrl: result.coloredUrl,
+                          coloredUrl: finalColoredUrl,
                           width: result.width,
                           height: result.height,
                           processingMs: result.processingMs,
                           coloredBy: result.coloredBy,
+                          fromDatabase: false,
                           coloredAt: Date.now(),
                           status: 'done' as const,
                           errorMessage: undefined,
@@ -416,31 +684,74 @@ export function App() {
   }, [isLoaded, isQueueRunning, mangas, updateManga]);
 
   // Handlers
-  const handleImportNewManga = (newManga: MangaSeries, startColoring: boolean) => {
+  const handleImportNewManga = async (newManga: MangaSeries, startColoring: boolean) => {
     setMangas((prev) => [newManga, ...prev]);
-    saveManga(newManga).catch(() => {});
+    await saveManga(newManga).catch(() => {});
+    if (newManga.chapters[0]) {
+      await saveUploadedMangaToDb(newManga, newManga.chapters[0]).catch(() => {});
+    }
     if (startColoring) {
       setIsQueueRunning(true);
     }
     setActiveView('library');
   };
 
-  const handleAppendChapter = (
+  const handleAppendChapter = async (
     mangaId: string,
     chapter: MangaChapter,
     referenceUrl: string | undefined,
     startColoring: boolean
   ) => {
+    const existing = mangasRef.current.find((m) => m.id === mangaId);
+    const updatedManga: MangaSeries | null = existing
+      ? {
+          ...existing,
+          referenceUrl: referenceUrl || existing.referenceUrl,
+          updatedAt: Date.now(),
+          chapters: [...existing.chapters, chapter].sort((a, b) => a.number - b.number),
+        }
+      : null;
+
     updateManga(mangaId, (m) => ({
       ...m,
       referenceUrl: referenceUrl || m.referenceUrl,
       updatedAt: Date.now(),
-      chapters: [...m.chapters, chapter],
+      chapters: [...m.chapters, chapter].sort((a, b) => a.number - b.number),
     }));
+
+    if (updatedManga) {
+      await saveUploadedMangaToDb(updatedManga, chapter).catch(() => {});
+    }
     if (startColoring) {
       setIsQueueRunning(true);
     }
   };
+
+  const handleOpenManualChapter = useCallback(
+    async (mangaId: string, chapterId: string) => {
+      const manga = mangasRef.current.find((m) => m.id === mangaId);
+      const chapter = manga?.chapters.find((c) => c.id === chapterId);
+      if (!manga || !chapter) return;
+
+      if (chapter.pages.length === 0) {
+        const pages = await fetchSharedChapterPages(chapterId);
+        if (pages.length === 0) {
+          throw new Error("Ushbu bob sahifalari bazadan topilmadi.");
+        }
+        updateManga(mangaId, (m) => ({
+          ...m,
+          chapters: m.chapters.map((c) => (c.id === chapterId ? { ...c, pages } : c)),
+        }));
+      }
+
+      setReaderTarget({
+        mangaId,
+        chapterId,
+        pageIndex: chapter.lastReadPageIndex || 0,
+      });
+    },
+    [updateManga]
+  );
 
   const handleImportRemoteChapter = (
     remoteManga: {
@@ -491,11 +802,43 @@ export function App() {
       saveManga(created).catch(() => {});
     }
 
-    if (chapter.pages[0]) {
+    // Hydrate any pre-colored pages from shared Firestore DB immediately before queuing AI
+    (async () => {
+      const cachedMap = await fetchColoredPagesForChapter(chapter.id);
+      const hydratedChapter: MangaChapter =
+        cachedMap.size > 0
+          ? {
+              ...chapter,
+              pages: chapter.pages.map((p) => {
+                const hit = cachedMap.get(sanitizeFirestoreId(p.id));
+                if (!hit) return p;
+                return {
+                  ...p,
+                  coloredUrl: hit.coloredUrl,
+                  coloredBy: hit.coloredBy,
+                  width: hit.width,
+                  height: hit.height,
+                  processingMs: hit.processingMs,
+                  fromDatabase: true,
+                  status: 'done' as const,
+                  errorMessage: undefined,
+                };
+              }),
+            }
+          : chapter;
+
+      updateManga(remoteManga.id, (m) => ({
+        ...m,
+        chapters: m.chapters.map((c) => (c.id === hydratedChapter.id ? hydratedChapter : c)),
+      }));
+    })().catch(() => {});
+
+    const firstPending = chapter.pages.find((p) => !p.coloredUrl);
+    if (firstPending) {
       priorityPageRef.current = {
         mangaId: remoteManga.id,
         chapterId: chapter.id,
-        pageId: chapter.pages[0].id,
+        pageId: firstPending.id,
       };
     }
     setIsQueueRunning(true);
@@ -509,11 +852,11 @@ export function App() {
     }
   };
 
-  // Load a specific Russian chapter on demand for an auto-imported manga in Library
+  // Load a specific chapter on demand for an auto-imported manga in Library — checks DB cache FIRST so AI is skipped!
   const handleLoadRemoteChapter = useCallback(
     async (
       mangaId: string,
-      remoteChapter: { id: string; chapter: string; title: string },
+      remoteChapter: { id: string; chapter: string; title: string; lang?: string },
       openImmediately: boolean
     ) => {
       const manga = mangasRef.current.find((m) => m.id === mangaId);
@@ -532,7 +875,10 @@ export function App() {
         return;
       }
 
-      const res = await fetch(`/api/ru-manga/chapter/${remoteChapter.id}/pages`);
+      const [res, cachedMap] = await Promise.all([
+        fetch(`/api/ru-manga/chapter/${remoteChapter.id}/pages`),
+        fetchColoredPagesForChapter(localChapterId),
+      ]);
       const json = (await res.json()) as {
         pages?: Array<{ index: number; name: string; url: string }>;
         error?: string;
@@ -545,15 +891,35 @@ export function App() {
         id: localChapterId,
         number: parseFloat(remoteChapter.chapter) || 1,
         title: remoteChapter.title,
+        lang: remoteChapter.lang,
         createdAt: Date.now(),
         lastReadPageIndex: 0,
-        pages: json.pages.map((p, idx) => ({
-          id: `${localChapterId}-p-${idx}`,
-          index: idx,
-          name: p.name,
-          originalUrl: p.url,
-          status: 'pending' as const,
-        })),
+        pages: json.pages.map((p, idx) => {
+          const pageId = `${localChapterId}-p-${idx}`;
+          const hit = cachedMap.get(sanitizeFirestoreId(pageId));
+          if (hit) {
+            return {
+              id: pageId,
+              index: idx,
+              name: p.name,
+              originalUrl: p.url,
+              coloredUrl: hit.coloredUrl,
+              coloredBy: hit.coloredBy,
+              width: hit.width,
+              height: hit.height,
+              processingMs: hit.processingMs,
+              fromDatabase: true,
+              status: 'done' as const,
+            };
+          }
+          return {
+            id: pageId,
+            index: idx,
+            name: p.name,
+            originalUrl: p.url,
+            status: 'pending' as const,
+          };
+        }),
       };
 
       updateManga(mangaId, (m) => {
@@ -565,14 +931,15 @@ export function App() {
         };
       });
 
-      if (newChapter.pages[0]) {
+      const firstPending = newChapter.pages.find((p) => p.status === 'pending');
+      if (firstPending) {
         priorityPageRef.current = {
           mangaId,
           chapterId: localChapterId,
-          pageId: newChapter.pages[0].id,
+          pageId: firstPending.id,
         };
+        setIsQueueRunning(true);
       }
-      setIsQueueRunning(true);
 
       if (openImmediately) {
         setReaderTarget({
@@ -592,13 +959,19 @@ export function App() {
       if (!manga) return;
 
       const firstLocal = manga.chapters[0];
-      if (firstLocal && firstLocal.pages.length > 0) {
-        setReaderTarget({
-          mangaId: manga.id,
-          chapterId: firstLocal.id,
-          pageIndex: firstLocal.lastReadPageIndex || 0,
-        });
-        return;
+      if (firstLocal) {
+        if (firstLocal.pages.length > 0) {
+          setReaderTarget({
+            mangaId: manga.id,
+            chapterId: firstLocal.id,
+            pageIndex: firstLocal.lastReadPageIndex || 0,
+          });
+          return;
+        }
+        if (!manga.remoteMangaDexId && !manga.id.startsWith('ru-')) {
+          await handleOpenManualChapter(manga.id, firstLocal.id);
+          return;
+        }
       }
 
       const remoteId =
@@ -617,7 +990,7 @@ export function App() {
       const firstRemote = chJson.chapters[0];
       await handleLoadRemoteChapter(manga.id, firstRemote, true);
     },
-    [handleLoadRemoteChapter]
+    [handleLoadRemoteChapter, handleOpenManualChapter]
   );
 
   const handleRecolorManga = (
@@ -625,6 +998,14 @@ export function App() {
     style: ColorStylePreset,
     referenceUrl?: string
   ) => {
+    const target = mangasRef.current.find((m) => m.id === mangaId);
+    if (target) {
+      for (const ch of target.chapters) {
+        for (const p of ch.pages) {
+          forcedRecolorIdsRef.current.add(p.id);
+        }
+      }
+    }
     updateManga(mangaId, (m) => ({
       ...m,
       referenceUrl: referenceUrl ?? m.referenceUrl,
@@ -647,6 +1028,13 @@ export function App() {
     chapterId: string,
     style: ColorStylePreset
   ) => {
+    const target = mangasRef.current.find((m) => m.id === mangaId);
+    const chTarget = target?.chapters.find((c) => c.id === chapterId);
+    if (chTarget) {
+      for (const p of chTarget.pages) {
+        forcedRecolorIdsRef.current.add(p.id);
+      }
+    }
     updateManga(mangaId, (m) => ({
       ...m,
       updatedAt: Date.now(),
@@ -777,6 +1165,7 @@ export function App() {
                       coloredUrl,
                       points,
                       coloredBy: coloredBy ?? p.coloredBy,
+                      fromDatabase: false,
                       status: 'done' as const,
                       errorMessage: undefined,
                       coloredAt: Date.now(),
@@ -786,6 +1175,24 @@ export function App() {
             }
       ),
     }));
+
+    const targetManga = mangasRef.current.find((m) => m.id === mangaId);
+    const targetCh = targetManga?.chapters.find((c) => c.id === chapterId);
+    const targetPage = targetCh?.pages.find((p) => p.id === pageId);
+    if (targetManga && targetPage) {
+      saveColoredPageToDb({
+        manga: targetManga,
+        chapterId,
+        pageId,
+        pageIndex: targetPage.index,
+        originalUrl: targetPage.originalUrl,
+        coloredDataUrl: coloredUrl,
+        coloredBy: coloredBy ?? targetPage.coloredBy ?? 'local',
+        width: targetPage.width ?? 768,
+        height: targetPage.height ?? 1080,
+        processingMs: targetPage.processingMs ?? 0,
+      }).catch(() => {});
+    }
   };
 
   const handleUpdateSettings = (next: AppSettings) => {
@@ -833,6 +1240,13 @@ export function App() {
         onNavigate={(view) => setActiveView(view)}
         onOpenImport={() => setIsImportOpen(true)}
         pendingCount={pendingCount}
+        userDisplayName={authUser?.displayName || authUser?.email || null}
+        onSignIn={() => {
+          signInWithGoogle().catch(() => {});
+        }}
+        onSignOut={() => {
+          signOutGoogle().catch(() => {});
+        }}
       />
 
       <main className="flex-1">
@@ -841,10 +1255,14 @@ export function App() {
             mangas={mangas}
             isQueueRunning={isQueueRunning}
             isAutoImporting={isAutoImporting}
+            autoImportProgress={autoImportProgress}
+            onToggleAutoImportPause={handleToggleAutoImportPause}
+            onRestartFullImport={handleRestartFullImport}
             onOpenReader={(mangaId, chapterId, pageIndex = 0) =>
               setReaderTarget({ mangaId, chapterId, pageIndex })
             }
             onOpenMangaFirstChapter={handleOpenMangaFirstChapter}
+            onOpenManualChapter={handleOpenManualChapter}
             onLoadRemoteChapter={handleLoadRemoteChapter}
             onOpenImport={() => setIsImportOpen(true)}
             onOpenCatalog={() => setActiveView('catalog')}
@@ -934,7 +1352,7 @@ export function App() {
               onClick={() => setIsImportOpen(true)}
               className="hover:text-zinc-300 transition-colors cursor-pointer"
             >
-              Manga import
+              Manga qo‘shish
             </button>
           </div>
         </div>
@@ -946,6 +1364,10 @@ export function App() {
         existingMangas={mangas}
         defaultStyle={settings.defaultStyle}
         defaultAutoColor={settings.autoColorOnImport}
+        isSignedIn={Boolean(authUser?.emailVerified)}
+        onSignIn={() => {
+          signInWithGoogle().catch(() => {});
+        }}
         onClose={() => setIsImportOpen(false)}
         onImportNewManga={handleImportNewManga}
         onAppendChapter={handleAppendChapter}

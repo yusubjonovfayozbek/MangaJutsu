@@ -48,6 +48,7 @@ export interface MangaPage {
   coloredAt?: number;
   processingMs?: number;
   coloredBy?: ColorEngineMode;
+  fromDatabase?: boolean;
 }
 
 export interface MangaChapter {
@@ -57,6 +58,7 @@ export interface MangaChapter {
   pages: MangaPage[];
   createdAt: number;
   lastReadPageIndex: number;
+  lang?: string;
 }
 
 export interface MangaSeries {

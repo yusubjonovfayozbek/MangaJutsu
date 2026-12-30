@@ -22,19 +22,49 @@ import {
   type ImportedPageFile,
 } from '../lib/importer';
 
+const GENRE_OPTIONS = [
+  'Экшен',
+  'Фэнтези',
+  'Романтика',
+  'Юри',
+  'Яой',
+  'Этти',
+  'Драма',
+  'Комедия',
+  'Психология',
+  'Ужасы',
+  'Триллер',
+  'Детектив',
+  'Гарем',
+  'Спорт',
+  'Научная фантастика',
+  'Повседневность',
+  'Исторический',
+  'Школа',
+  'Приключения',
+  'Сверхъестественное',
+  'Боевые искусства',
+  'Сёнэн',
+  'Сэйнэн',
+  'Сёдзё',
+  'Исекай',
+];
+
 interface ImportModalProps {
   isOpen: boolean;
   existingMangas: MangaSeries[];
   defaultStyle: ColorStylePreset;
   defaultAutoColor: boolean;
+  isSignedIn?: boolean;
+  onSignIn?: () => void;
   onClose: () => void;
-  onImportNewManga: (manga: MangaSeries, startColoring: boolean) => void;
+  onImportNewManga: (manga: MangaSeries, startColoring: boolean) => Promise<void> | void;
   onAppendChapter: (
     mangaId: string,
     chapter: MangaChapter,
     referenceUrl: string | undefined,
     startColoring: boolean
-  ) => void;
+  ) => Promise<void> | void;
 }
 
 export const ImportModal: React.FC<ImportModalProps> = ({
@@ -42,6 +72,8 @@ export const ImportModal: React.FC<ImportModalProps> = ({
   existingMangas,
   defaultStyle,
   defaultAutoColor,
+  isSignedIn = false,
+  onSignIn,
   onClose,
   onImportNewManga,
   onAppendChapter,
@@ -52,7 +84,9 @@ export const ImportModal: React.FC<ImportModalProps> = ({
   );
   const [title, setTitle] = useState('');
   const [author, setAuthor] = useState('');
-  const [genre, setGenre] = useState('Shonen · Jangari');
+  const [genre, setGenre] = useState('Экшен');
+  const [customGenre, setCustomGenre] = useState('');
+  const [chapterNumber, setChapterNumber] = useState<string>('1');
   const [chapterTitle, setChapterTitle] = useState('1-bob');
   const [style, setStyle] = useState<ColorStylePreset>(defaultStyle);
   const [referenceUrl, setReferenceUrl] = useState<string>('');
@@ -60,6 +94,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
   const [autoColor, setAutoColor] = useState<boolean>(defaultAutoColor);
   const [isLineart, setIsLineart] = useState<boolean>(true);
   const [isParsing, setIsParsing] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
   const [dragActive, setDragActive] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -71,10 +106,13 @@ export const ImportModal: React.FC<ImportModalProps> = ({
   const resetForm = () => {
     setTitle('');
     setAuthor('');
-    setGenre('Shonen · Jangari');
+    setGenre('Экшен');
+    setCustomGenre('');
+    setChapterNumber('1');
     setChapterTitle('1-bob');
     setReferenceUrl('');
     setPages([]);
+    setIsSaving(false);
     setError(null);
   };
 
@@ -120,73 +158,89 @@ export const ImportModal: React.FC<ImportModalProps> = ({
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (pages.length === 0) {
-      setError("Kamida bitta manga sahifasini yuklang.");
+      setError("Kamida bitta manga sahifasi yoki .ZIP/.CBZ faylini tanlang.");
       return;
     }
 
-    const now = Date.now();
-    const mangaPages = pages.map((p, idx) => ({
-      id: `page-${now}-${idx}`,
-      index: idx,
-      name: p.name,
-      originalUrl: p.dataUrl,
-      status: 'pending' as const,
-    }));
-
-    if (targetMode === 'existing' && selectedMangaId) {
-      const existing = existingMangas.find((m) => m.id === selectedMangaId);
-      const nextNum = (existing?.chapters.length ?? 0) + 1;
-      const newChapter: MangaChapter = {
-        id: `ch-${now}`,
-        number: nextNum,
-        title: chapterTitle.trim() || `${nextNum}-bob`,
-        pages: mangaPages,
-        createdAt: now,
-        lastReadPageIndex: 0,
-      };
-      onAppendChapter(
-        selectedMangaId,
-        newChapter,
-        referenceUrl || undefined,
-        autoColor
-      );
-      handleClose();
+    if (targetMode === 'new' && !title.trim()) {
+      setError("Iltimos, manga nomini kiriting.");
       return;
     }
 
-    const finalTitle = title.trim() || 'Import qilingan manga';
-    const newManga: MangaSeries = {
-      id: `manga-${now}`,
-      title: finalTitle,
-      author: author.trim() || "Noma'lum muallif",
-      genre: genre.trim() || 'Manga',
-      description: `${pages.length} sahifalik import qilingan manga. MangaNinja orqali avtomatik ranglashga tayyor.`,
-      coverUrl: referenceUrl || pages[0].dataUrl,
-      referenceUrl: referenceUrl || undefined,
-      params: {
-        ...DEFAULT_MANGANINJA_PARAMS,
-        style: referenceUrl ? 'reference' : style,
-        isLineart,
-      },
-      chapters: [
-        {
+    setIsSaving(true);
+    setError(null);
+
+    try {
+      const now = Date.now();
+      const chNum = Math.max(0, Number(chapterNumber) || 1);
+      const finalChapterTitle = chapterTitle.trim() || `${chNum}-bob`;
+      const mangaPages = pages.map((p, idx) => ({
+        id: `page-${now}-${idx}`,
+        index: idx,
+        name: p.name,
+        originalUrl: p.dataUrl,
+        status: 'pending' as const,
+      }));
+
+      if (targetMode === 'existing' && selectedMangaId) {
+        const newChapter: MangaChapter = {
           id: `ch-${now}`,
-          number: 1,
-          title: chapterTitle.trim() || '1-bob',
+          number: chNum,
+          title: finalChapterTitle,
           pages: mangaPages,
           createdAt: now,
           lastReadPageIndex: 0,
-        },
-      ],
-      createdAt: now,
-      updatedAt: now,
-    };
+        };
+        await onAppendChapter(
+          selectedMangaId,
+          newChapter,
+          referenceUrl || undefined,
+          autoColor
+        );
+        handleClose();
+        return;
+      }
 
-    onImportNewManga(newManga, autoColor);
-    handleClose();
+      const finalTitle = title.trim();
+      const finalGenre = customGenre.trim() || genre || 'Манга';
+      const newManga: MangaSeries = {
+        id: `manga-${now}`,
+        title: finalTitle,
+        author: author.trim() || "Noma'lum muallif",
+        genre: finalGenre,
+        description: `${pages.length} sahifalik yuklangan manga (${finalChapterTitle}).`,
+        coverUrl: referenceUrl || pages[0].dataUrl,
+        referenceUrl: referenceUrl || undefined,
+        params: {
+          ...DEFAULT_MANGANINJA_PARAMS,
+          style: referenceUrl ? 'reference' : style,
+          isLineart,
+        },
+        chapters: [
+          {
+            id: `ch-${now}`,
+            number: chNum,
+            title: finalChapterTitle,
+            pages: mangaPages,
+            createdAt: now,
+            lastReadPageIndex: 0,
+          },
+        ],
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      await onImportNewManga(newManga, autoColor);
+      handleClose();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Mangani saqlashda xatolik yuz berdi."
+      );
+      setIsSaving(false);
+    }
   };
 
   return (
@@ -204,10 +258,10 @@ export const ImportModal: React.FC<ImportModalProps> = ({
               id="import-modal-title"
               className="font-display text-xl font-bold text-zinc-50"
             >
-              Manga import qilish
+              Manga qo‘shish
             </h2>
             <p className="mt-0.5 text-sm text-zinc-400">
-              Qora-oq sahifalar yoki .CBZ / .ZIP arxivini yuklang — barchasi avtomatik ranglanadi
+              .ZIP / .CBZ fayl tanlab, nomi, janri va bobini kiriting — ro‘yxat va bazaga saqlanadi
             </p>
           </div>
           <button
@@ -350,19 +404,92 @@ export const ImportModal: React.FC<ImportModalProps> = ({
             </div>
           )}
 
+          {/* Database Save Notice */}
+          <div
+            className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3.5 py-2.5 text-xs ${
+              isSignedIn
+                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'
+                : 'border-amber-500/30 bg-amber-500/10 text-amber-200'
+            }`}
+          >
+            <span>
+              {isSignedIn
+                ? 'Umumiy Firebase bazasiga saqlanadi — boshqalar ham ko‘ra oladi.'
+                : 'Hozircha faqat brauzeringizda saqlanadi. Umumiy bazaga yozish uchun Google orqali kiring.'}
+            </span>
+            {!isSignedIn && onSignIn && (
+              <button
+                type="button"
+                onClick={onSignIn}
+                className="rounded-md bg-white/[0.1] px-2.5 py-1 text-xs font-semibold text-white hover:bg-white/[0.18] cursor-pointer whitespace-nowrap"
+              >
+                Kirish
+              </button>
+            )}
+          </div>
+
           {/* Manga Details */}
           {targetMode === 'new' ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
+              <div className="sm:col-span-2">
                 <label className="block text-xs font-medium text-zinc-300 mb-1.5">
-                  Manga nomi
+                  Manga nomi *
                 </label>
                 <input
                   type="text"
+                  required
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  placeholder="Masalan: One Piece 1090-bob"
+                  placeholder="Masalan: Solo Leveling"
                   className="w-full rounded-lg border border-white/[0.1] bg-[#09090B] px-3.5 py-2.5 text-sm text-zinc-100 placeholder-zinc-500 focus:border-rose-500 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-zinc-300 mb-1.5">
+                  Janrni tanlang *
+                </label>
+                <select
+                  value={genre}
+                  onChange={(e) => setGenre(e.target.value)}
+                  className="w-full rounded-lg border border-white/[0.1] bg-[#09090B] px-3.5 py-2.5 text-sm text-zinc-100 focus:border-rose-500 focus:outline-none"
+                >
+                  {GENRE_OPTIONS.map((g) => (
+                    <option key={g} value={g}>
+                      {g}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-zinc-300 mb-1.5">
+                  Boshqa janr (ixtiyoriy)
+                </label>
+                <input
+                  type="text"
+                  value={customGenre}
+                  onChange={(e) => setCustomGenre(e.target.value)}
+                  placeholder="Masalan: Экшен · Романтика"
+                  className="w-full rounded-lg border border-white/[0.1] bg-[#09090B] px-3.5 py-2.5 text-sm text-zinc-100 placeholder-zinc-500 focus:border-rose-500 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-zinc-300 mb-1.5">
+                  Bob (glava) raqami
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={10000}
+                  step="any"
+                  value={chapterNumber}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setChapterNumber(val);
+                    if (val.trim()) {
+                      setChapterTitle(`${val.trim()}-bob`);
+                    }
+                  }}
+                  className="w-full rounded-lg border border-white/[0.1] bg-[#09090B] px-3.5 py-2.5 text-sm text-zinc-100 focus:border-rose-500 focus:outline-none"
                 />
               </div>
               <div>
@@ -377,7 +504,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                   className="w-full rounded-lg border border-white/[0.1] bg-[#09090B] px-3.5 py-2.5 text-sm text-zinc-100 placeholder-zinc-500 focus:border-rose-500 focus:outline-none"
                 />
               </div>
-              <div>
+              <div className="sm:col-span-2">
                 <label className="block text-xs font-medium text-zinc-300 mb-1.5">
                   Muallif (ixtiyoriy)
                 </label>
@@ -389,36 +516,51 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                   className="w-full rounded-lg border border-white/[0.1] bg-[#09090B] px-3.5 py-2.5 text-sm text-zinc-100 placeholder-zinc-500 focus:border-rose-500 focus:outline-none"
                 />
               </div>
-              <div>
-                <label className="block text-xs font-medium text-zinc-300 mb-1.5">
-                  Janr
-                </label>
-                <input
-                  type="text"
-                  value={genre}
-                  onChange={(e) => setGenre(e.target.value)}
-                  placeholder="Shonen · Jangari"
-                  className="w-full rounded-lg border border-white/[0.1] bg-[#09090B] px-3.5 py-2.5 text-sm text-zinc-100 placeholder-zinc-500 focus:border-rose-500 focus:outline-none"
-                />
-              </div>
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="sm:col-span-1">
                 <label className="block text-xs font-medium text-zinc-300 mb-1.5">
                   Mangani tanlang
                 </label>
                 <select
                   value={selectedMangaId}
-                  onChange={(e) => setSelectedMangaId(e.target.value)}
+                  onChange={(e) => {
+                    const id = e.target.value;
+                    setSelectedMangaId(id);
+                    const found = existingMangas.find((m) => m.id === id);
+                    const nextNum = (found?.chapters.length ?? 0) + 1;
+                    setChapterNumber(String(nextNum));
+                    setChapterTitle(`${nextNum}-bob`);
+                  }}
                   className="w-full rounded-lg border border-white/[0.1] bg-[#09090B] px-3.5 py-2.5 text-sm text-zinc-100 focus:border-rose-500 focus:outline-none"
                 >
-                  {existingMangas.map((m) => (
+                  {existingMangas.slice(0, 200).map((m) => (
                     <option key={m.id} value={m.id}>
                       {m.title} ({m.chapters.length} bob)
                     </option>
                   ))}
                 </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-zinc-300 mb-1.5">
+                  Bob (glava) raqami
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={10000}
+                  step="any"
+                  value={chapterNumber}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setChapterNumber(val);
+                    if (val.trim()) {
+                      setChapterTitle(`${val.trim()}-bob`);
+                    }
+                  }}
+                  className="w-full rounded-lg border border-white/[0.1] bg-[#09090B] px-3.5 py-2.5 text-sm text-zinc-100 focus:border-rose-500 focus:outline-none"
+                />
               </div>
               <div>
                 <label className="block text-xs font-medium text-zinc-300 mb-1.5">
@@ -546,14 +688,20 @@ export const ImportModal: React.FC<ImportModalProps> = ({
             </button>
             <button
               type="submit"
-              disabled={pages.length === 0 || isParsing}
+              disabled={pages.length === 0 || isParsing || isSaving}
               className="inline-flex items-center gap-2 rounded-lg bg-rose-600 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-rose-500 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
             >
-              <Upload className="h-4 w-4" />
+              {isSaving ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Upload className="h-4 w-4" />
+              )}
               <span>
-                {autoColor
-                  ? `Import va ranglash (${pages.length} sahifa)`
-                  : `Kutubxonaga qo‘shish (${pages.length})`}
+                {isSaving
+                  ? 'Bazaga saqlanmoqda...'
+                  : autoColor
+                  ? `Qo‘shish va ranglash (${pages.length} sahifa)`
+                  : `Ro‘yxat va bazaga qo‘shish (${pages.length})`}
               </span>
             </button>
           </div>

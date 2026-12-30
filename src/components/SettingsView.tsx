@@ -468,16 +468,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       </section>
 
-      {/* Supabase Cloud Database & Storage */}
+      {/* Cloud Database & Storage */}
       <section className="rounded-2xl border border-white/[0.08] bg-[#121216] p-6 space-y-5">
         <div className="flex items-center gap-2">
           <Server className="h-4 w-4 text-rose-500" />
           <h2 className="font-display text-lg font-semibold text-zinc-100">
-            Supabase Cloud Bazasi (Barcha foydalanuvchilar uchun)
+            Bulut bazasi (Barcha foydalanuvchilar uchun)
           </h2>
         </div>
-        <p className="text-xs text-zinc-400">
-          Ranglangan sahifalar va mangalarni bulutda saqlang, shunda boshqa foydalanuvchilar ham saytga kirganda ularni qaytadan ranglamasdan tayyor holda o‘qiy oladi.
+        <p className="text-xs leading-relaxed text-zinc-400">
+          Asosiy umumiy baza sifatida <strong className="text-zinc-200">Firebase Firestore</strong> ulangan: ranglangan sahifalar avtomatik bazaga saqlanadi va qayta ochilganda AI ishlatmasdan to‘g‘ridan-to‘g‘ri bazadan olinadi. Yangi ranglangan sahifalarni bazaga yozish uchun tepadan <strong className="text-zinc-200">Kirish</strong> (Google) qiling. Quyidagi Supabase maydonlari esa ixtiyoriy qo‘shimcha zaxira sifatida ishlaydi.
         </p>
 
         <div className="space-y-3">

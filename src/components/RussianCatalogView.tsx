@@ -170,6 +170,8 @@ export const RussianCatalogView: React.FC<RussianCatalogViewProps> = ({
   // Selected manga modal state
   const [selectedManga, setSelectedManga] = useState<RemoteRuManga | null>(null);
   const [chapters, setChapters] = useState<RemoteRuChapter[]>([]);
+  const [chaptersLang, setChaptersLang] = useState<string>('ru');
+  const [chapterFilter, setChapterFilter] = useState<string>('');
   const [chaptersLoading, setChaptersLoading] = useState(false);
   const [chaptersError, setChaptersError] = useState<string | null>(null);
   const [selectedStyle, setSelectedStyle] = useState<ColorStylePreset>(defaultStyle);
@@ -224,18 +226,22 @@ export const RussianCatalogView: React.FC<RussianCatalogViewProps> = ({
   const openMangaChapters = async (manga: RemoteRuManga) => {
     setSelectedManga(manga);
     setChapters([]);
+    setChaptersLang('ru');
+    setChapterFilter('');
     setChaptersError(null);
     setChaptersLoading(true);
     try {
       const res = await fetch(`/api/ru-manga/${manga.id}/chapters`);
       const json = (await res.json()) as {
         chapters?: RemoteRuChapter[];
+        language?: string;
         error?: string;
       };
       if (!res.ok) {
         throw new Error(json.error || "Boblarni yuklab bo'lmadi");
       }
       setChapters(json.chapters ?? []);
+      setChaptersLang(json.language || 'ru');
     } catch (err) {
       setChaptersError(
         err instanceof Error ? err.message : "Boblarni yuklashda xatolik"
@@ -286,6 +292,7 @@ export const RussianCatalogView: React.FC<RussianCatalogViewProps> = ({
         id: localChapterId,
         number: parseFloat(ch.chapter) || 1,
         title: ch.title,
+        lang: chaptersLang,
         createdAt: Date.now(),
         lastReadPageIndex: 0,
         pages: json.pages.map((p, idx) => ({
@@ -825,17 +832,52 @@ export const RussianCatalogView: React.FC<RussianCatalogViewProps> = ({
                 </div>
               )}
 
+              {!chaptersLoading && chapters.length > 0 && (
+                <div className="mb-3 space-y-2">
+                  <div className="flex items-center justify-between text-xs text-zinc-400">
+                    <div className="flex items-center gap-2">
+                      <span>Barcha mavjud boblar</span>
+                      <span className="rounded border border-white/[0.1] bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] uppercase text-zinc-300">
+                        {chaptersLang}
+                      </span>
+                    </div>
+                    <span className="font-mono tabular-nums">{chapters.length} ta bob</span>
+                  </div>
+                  {chapters.length > 10 && (
+                    <div className="relative">
+                      <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
+                      <input
+                        type="text"
+                        value={chapterFilter}
+                        onChange={(e) => setChapterFilter(e.target.value)}
+                        placeholder="Bob raqami yoki nomi bo‘yicha qidirish..."
+                        className="w-full rounded-lg border border-white/[0.1] bg-[#09090B] pl-9 pr-3 py-2 text-xs text-zinc-100 placeholder-zinc-500 focus:border-rose-500 focus:outline-none"
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+
               {chaptersLoading ? (
                 <div className="flex items-center justify-center gap-2 py-12 text-sm text-zinc-400">
                   <Loader2 className="h-5 w-5 animate-spin text-rose-500" />
-                  <span>Ruscha boblar yuklanmoqda...</span>
+                  <span>Barcha boblar yuklanmoqda...</span>
                 </div>
               ) : chapters.length === 0 ? (
                 <div className="py-12 text-center text-sm text-zinc-400">
-                  Ushbu manga uchun ochiq ruscha boblar topilmadi.
+                  Ushbu manga uchun ochiq boblar topilmadi.
                 </div>
               ) : (
-                chapters.map((ch) => {
+                chapters
+                  .filter((ch) => {
+                    const q = chapterFilter.trim().toLowerCase();
+                    if (!q) return true;
+                    return (
+                      ch.title.toLowerCase().includes(q) ||
+                      ch.chapter.toLowerCase().includes(q)
+                    );
+                  })
+                  .map((ch) => {
                   const imported = isChapterAlreadyImported(selectedManga.id, ch.id);
                   const isBusy = importingChapterId === ch.id;
                   return (

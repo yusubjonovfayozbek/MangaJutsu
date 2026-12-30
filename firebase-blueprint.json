@@ -1,0 +1,326 @@
+{
+  "entities": {
+    "ColoredPage": {
+      "title": "ColoredPage",
+      "description": "Globally shared AI-colorized manga page cached in Firestore/Storage so future readers load it from the database without re-running AI.",
+      "type": "object",
+      "properties": {
+        "pageKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Deterministic document key matching the page ID."
+        },
+        "mangaId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Parent manga identifier."
+        },
+        "chapterId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Parent chapter identifier used for batch cache lookup."
+        },
+        "pageIndex": {
+          "type": "number",
+          "description": "Zero-based page number within the chapter."
+        },
+        "originalUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000,
+          "description": "Original black-and-white page image URL or short reference."
+        },
+        "coloredUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 850000,
+          "description": "Firebase Storage HTTPS URL or compact WebP data URL of the colorized page."
+        },
+        "coloredBy": {
+          "type": "string",
+          "enum": ["cloud-ai", "binitdox", "local"],
+          "description": "Engine that originally produced the colorized image."
+        },
+        "width": {
+          "type": "number",
+          "description": "Pixel width of the colorized image."
+        },
+        "height": {
+          "type": "number",
+          "description": "Pixel height of the colorized image."
+        },
+        "processingMs": {
+          "type": "number",
+          "description": "Elapsed colorization duration in milliseconds."
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the user who saved this colored page."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the colored page was first saved."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the colored page was last updated."
+        }
+      },
+      "required": [
+        "pageKey",
+        "mangaId",
+        "chapterId",
+        "pageIndex",
+        "originalUrl",
+        "coloredUrl",
+        "coloredBy",
+        "width",
+        "height",
+        "processingMs",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SharedManga": {
+      "title": "SharedManga",
+      "description": "Metadata entry for a manga series that has saved colored pages in the shared database.",
+      "type": "object",
+      "properties": {
+        "mangaId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "author": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "genre": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "coverUrl": {
+          "type": "string",
+          "maxLength": 150000
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "isManual": {
+          "type": "boolean"
+        },
+        "remoteMangaDexId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "mangaId",
+        "title",
+        "author",
+        "genre",
+        "coverUrl",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Minimal private profile doc for a signed-in contributor.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "displayName", "createdAt", "updatedAt"]
+    },
+    "SharedChapter": {
+      "title": "SharedChapter",
+      "description": "Metadata for a chapter manually uploaded via ZIP/CBZ and shared in Firestore.",
+      "type": "object",
+      "properties": {
+        "chapterId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "mangaId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "number": {
+          "type": "number"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "pageCount": {
+          "type": "number"
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "chapterId",
+        "mangaId",
+        "number",
+        "title",
+        "pageCount",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SharedPage": {
+      "title": "SharedPage",
+      "description": "Original uploaded page image (Storage URL or compact WebP) for a manually added manga chapter.",
+      "type": "object",
+      "properties": {
+        "pageKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "mangaId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "chapterId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "pageIndex": {
+          "type": "number"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "originalUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 850000
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "pageKey",
+        "mangaId",
+        "chapterId",
+        "pageIndex",
+        "name",
+        "originalUrl",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/colored_pages/{pageKey}": {
+      "schema": { "$ref": "#/entities/ColoredPage" },
+      "description": "Shared colored manga page cache queried by chapterId or pageKey."
+    },
+    "/shared_mangas/{mangaId}": {
+      "schema": { "$ref": "#/entities/SharedManga" },
+      "description": "Public metadata of mangas with colorized or manually uploaded pages in the database."
+    },
+    "/shared_chapters/{chapterId}": {
+      "schema": { "$ref": "#/entities/SharedChapter" },
+      "description": "Chapters attached to manually uploaded mangas stored in the shared database."
+    },
+    "/shared_pages/{pageKey}": {
+      "schema": { "$ref": "#/entities/SharedPage" },
+      "description": "Original page images for manually uploaded chapters."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile documents isolated per authenticated user."
+    }
+  }
+}

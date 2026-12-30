@@ -276,9 +276,36 @@ function mapMangaDexItem(m: RawMangaDexItem, forcedGenreLabel?: string) {
   };
 }
 
-// 0. Auto-Populate Library with ALL Genres (Russian names: Юри, Яой, Этти, Романтика, Гарем, Экшен, Ужасы, Психология, Спорт, Детектив, Драма, Комедия, Фантастика, Повседневность, Исторический, Фэнтези)
+let autoLibraryCache: { ts: number; items: ReturnType<typeof mapMangaDexItem>[] } | null = null;
+const AUTO_LIBRARY_CACHE_TTL_MS = 15 * 60 * 1000;
+
+async function hasReadableRussianChapters(mangaId: string): Promise<boolean> {
+  try {
+    const params = new URLSearchParams();
+    params.append('translatedLanguage[]', 'ru');
+    params.set('limit', '1');
+    params.set('includeExternalUrl', '0');
+    params.append('contentRating[]', 'safe');
+    params.append('contentRating[]', 'suggestive');
+    params.append('contentRating[]', 'erotica');
+    const r = await fetch(`${MANGADEX_API}/manga/${mangaId}/feed?${params.toString()}`, {
+      headers: { 'User-Agent': MANGADEX_UA },
+    });
+    if (!r.ok) return false;
+    const j = (await r.json()) as { total?: number; data?: Array<{ attributes?: { pages?: number } }> };
+    return (j.total ?? 0) > 0 && (j.data?.[0]?.attributes?.pages ?? 0) > 0;
+  } catch {
+    return false;
+  }
+}
+
+// 0. Auto-Populate Library with ALL Genres (verified readable chapters, cached 15m)
 app.get('/api/ru-manga/auto-library', async (_req, res) => {
   try {
+    if (autoLibraryCache && Date.now() - autoLibraryCache.ts < AUTO_LIBRARY_CACHE_TTL_MS) {
+      return res.json({ items: autoLibraryCache.items });
+    }
+
     const buckets: Array<{ label: string; tagId?: string; suggestiveOnly?: boolean }> = [
       { label: 'Юри', tagId: 'a3c67850-4684-404e-9b7f-c69850ee5da6' },
       { label: 'Яой', tagId: '5920b825-4181-4a17-beeb-9918b0ff7a30' },
@@ -304,15 +331,17 @@ app.get('/api/ru-manga/auto-library', async (_req, res) => {
       buckets.map(async (b) => {
         try {
           const params = new URLSearchParams();
-          params.set('limit', '3');
+          params.set('limit', '5');
           params.append('availableTranslatedLanguage[]', 'ru');
           params.append('includes[]', 'cover_art');
           params.append('includes[]', 'author');
           if (b.suggestiveOnly) {
             params.append('contentRating[]', 'suggestive');
+            params.append('contentRating[]', 'erotica');
           } else {
             params.append('contentRating[]', 'safe');
             params.append('contentRating[]', 'suggestive');
+            params.append('contentRating[]', 'erotica');
           }
           params.set('hasAvailableChapters', 'true');
           if (b.tagId) {
@@ -336,18 +365,33 @@ app.get('/api/ru-manga/auto-library', async (_req, res) => {
     );
 
     const seen = new Set<string>();
-    const items: ReturnType<typeof mapMangaDexItem>[] = [];
-    for (let round = 0; round < 3; round++) {
+    const candidates: ReturnType<typeof mapMangaDexItem>[] = [];
+    for (let round = 0; round < 5; round++) {
       for (const list of results) {
         const item = list[round];
         if (item && !seen.has(item.id)) {
           seen.add(item.id);
-          items.push(item);
+          candidates.push(item);
         }
       }
     }
 
-    return res.json({ items: items.slice(0, 36) });
+    // Check top 48 candidates in small parallel batches so only mangas with REAL hosted chapters appear
+    const verified: ReturnType<typeof mapMangaDexItem>[] = [];
+    const batchSize = 12;
+    for (let i = 0; i < Math.min(candidates.length, 48) && verified.length < 36; i += batchSize) {
+      const slice = candidates.slice(i, i + batchSize);
+      const checks = await Promise.all(slice.map((item) => hasReadableRussianChapters(item.id)));
+      for (let k = 0; k < slice.length; k++) {
+        if (checks[k]) {
+          verified.push(slice[k]);
+        }
+      }
+    }
+
+    const finalItems = verified.length > 0 ? verified.slice(0, 36) : candidates.slice(0, 36);
+    autoLibraryCache = { ts: Date.now(), items: finalItems };
+    return res.json({ items: finalItems });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Auto-library xatosi';
     return res.status(502).json({ error: message });
@@ -433,9 +477,11 @@ app.get('/api/ru-manga/catalog', async (req, res) => {
     params.append('includes[]', 'author');
     if (isEcchiFilter) {
       params.append('contentRating[]', 'suggestive');
+      params.append('contentRating[]', 'erotica');
     } else {
       params.append('contentRating[]', 'safe');
       params.append('contentRating[]', 'suggestive');
+      params.append('contentRating[]', 'erotica');
     }
     params.set('hasAvailableChapters', 'true');
 
@@ -496,22 +542,123 @@ app.get('/api/ru-manga/catalog', async (req, res) => {
   }
 });
 
-// 2. List Russian-translated Chapters for a Manga
-app.get('/api/ru-manga/:mangaId/chapters', async (req, res) => {
+// 1b. Stream ALL Russian-translated mangas across ALL genres (safe + suggestive + erotica, excluding pornographic)
+const ALL_MANGA_CACHE_TTL_MS = 30 * 60 * 1000;
+const allMangaPagesCache = new Map<
+  string,
+  { ts: number; total: number; items: ReturnType<typeof mapMangaDexItem>[] }
+>();
+
+app.get('/api/ru-manga/all', async (req, res) => {
   try {
-    const mangaId = String(req.params.mangaId ?? '').trim();
-    if (!/^[a-f0-9-]{20,64}$/i.test(mangaId)) {
-      return res.status(400).json({ error: "Manga identifikatori noto'g'ri" });
+    const limit = Math.min(100, Math.max(20, Number(req.query.limit) || 100));
+    const offset = Math.max(0, Math.min(9900, Number(req.query.offset) || 0));
+    const cacheKey = `${offset}:${limit}`;
+    const cached = allMangaPagesCache.get(cacheKey);
+    if (cached && Date.now() - cached.ts < ALL_MANGA_CACHE_TTL_MS) {
+      return res.json({
+        total: cached.total,
+        offset,
+        limit,
+        hasMore: offset + cached.items.length < Math.min(cached.total, 10000),
+        items: cached.items,
+      });
     }
 
     const params = new URLSearchParams();
-    params.append('translatedLanguage[]', 'ru');
-    params.set('order[chapter]', 'asc');
-    params.set('limit', '100');
-    params.set('includeExternalUrl', '0');
-    params.append('includes[]', 'scanlation_group');
+    params.set('limit', String(limit));
+    params.set('offset', String(offset));
+    params.append('availableTranslatedLanguage[]', 'ru');
+    params.append('includes[]', 'cover_art');
+    params.append('includes[]', 'author');
     params.append('contentRating[]', 'safe');
     params.append('contentRating[]', 'suggestive');
+    params.append('contentRating[]', 'erotica');
+    params.set('hasAvailableChapters', 'true');
+    params.set('order[followedCount]', 'desc');
+
+    const upstream = await fetch(`${MANGADEX_API}/manga?${params.toString()}`, {
+      headers: { 'User-Agent': MANGADEX_UA },
+    });
+    if (!upstream.ok) {
+      return res.status(upstream.status).json({
+        error: `MangaDex javob bermadi (${upstream.status})`,
+      });
+    }
+
+    const json = (await upstream.json()) as {
+      total?: number;
+      data?: RawMangaDexItem[];
+    };
+    const items = (json.data ?? []).map((item) => mapMangaDexItem(item));
+    const total = json.total ?? offset + items.length;
+
+    allMangaPagesCache.set(cacheKey, { ts: Date.now(), total, items });
+    return res.json({
+      total,
+      offset,
+      limit,
+      hasMore: offset + items.length < Math.min(total, 10000) && items.length > 0,
+      items,
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Barcha mangalarni yuklash xatosi';
+    return res.status(502).json({ error: message });
+  }
+});
+
+// Helper to fetch ALL hosted chapters for a manga and language (paginates 500 at a time up to 5000 feed entries)
+type RawChapterFeedItem = {
+  id: string;
+  attributes: {
+    volume?: string | null;
+    chapter?: string | null;
+    title?: string | null;
+    pages?: number;
+    externalUrl?: string | null;
+    publishAt?: string;
+    translatedLanguage?: string;
+  };
+  relationships?: Array<{
+    type: string;
+    attributes?: { name?: string };
+  }>;
+};
+
+interface ChapterListEntry {
+  id: string;
+  chapter: string;
+  volume: string | null;
+  title: string;
+  pages: number;
+  publishAt: string;
+  group: string;
+  lang: string;
+}
+
+async function fetchAllHostedChapters(
+  mangaId: string,
+  lang: string
+): Promise<ChapterListEntry[]> {
+  const PAGE_SIZE = 500;
+  const MAX_FEED_ITEMS = 5000;
+  const byChapterKey = new Map<string, ChapterListEntry>();
+
+  let offset = 0;
+  let total = Infinity;
+
+  while (offset < total && offset < MAX_FEED_ITEMS) {
+    const params = new URLSearchParams();
+    params.append('translatedLanguage[]', lang);
+    params.set('order[chapter]', 'asc');
+    params.set('limit', String(PAGE_SIZE));
+    params.set('offset', String(offset));
+    params.set('includeExternalUrl', '0');
+    params.append('includes[]', 'scanlation_group');
+    // Include safe, suggestive, and non-pornographic mature mainstream (erotica, e.g. Berserk); strictly exclude pornographic
+    params.append('contentRating[]', 'safe');
+    params.append('contentRating[]', 'suggestive');
+    params.append('contentRating[]', 'erotica');
 
     const upstream = await fetch(
       `${MANGADEX_API}/manga/${mangaId}/feed?${params.toString()}`,
@@ -519,76 +666,111 @@ app.get('/api/ru-manga/:mangaId/chapters', async (req, res) => {
     );
 
     if (!upstream.ok) {
-      return res.status(upstream.status).json({
-        error: `Boblar ro'yxatini yuklab bo'lmadi (${upstream.status})`,
-      });
+      if (offset === 0) {
+        throw new Error(`Boblar ro'yxatini yuklab bo'lmadi (${upstream.status})`);
+      }
+      break;
     }
 
     const json = (await upstream.json()) as {
-      data?: Array<{
-        id: string;
-        attributes: {
-          volume?: string | null;
-          chapter?: string | null;
-          title?: string | null;
-          pages?: number;
-          externalUrl?: string | null;
-          publishAt?: string;
-        };
-        relationships?: Array<{
-          type: string;
-          attributes?: { name?: string };
-        }>;
-      }>;
+      total?: number;
+      data?: RawChapterFeedItem[];
     };
 
-    // Keep valid hosted chapters with pages > 0 and deduplicate by chapter number (prefer highest page count)
-    const byChapterKey = new Map<
-      string,
-      {
-        id: string;
-        chapter: string;
-        volume: string | null;
-        title: string;
-        pages: number;
-        publishAt: string;
-        group: string;
-      }
-    >();
+    const rows = json.data ?? [];
+    total = json.total ?? rows.length;
 
-    for (const ch of json.data ?? []) {
+    for (const ch of rows) {
       if (ch.attributes.externalUrl || !ch.attributes.pages || ch.attributes.pages <= 0) {
         continue;
       }
-      const chNum = ch.attributes.chapter || '0';
+      const rawCh = ch.attributes.chapter?.trim();
+      const chNum = rawCh || '';
+      // Normalize numeric chapter keys (e.g. "01" and "1" -> "1") so duplicate scanlations merge cleanly
+      const numVal = rawCh !== undefined && rawCh !== '' ? Number(rawCh) : NaN;
+      const dedupeKey = !rawCh
+        ? `extra-${ch.id}`
+        : !Number.isNaN(numVal)
+        ? `n-${numVal}`
+        : `s-${rawCh.toLowerCase()}`;
+
       const groupName =
         ch.relationships?.find((r) => r.type === 'scanlation_group')?.attributes?.name ||
-        'RU Перевод';
-      const entry = {
+        `${lang.toUpperCase()} Перевод`;
+
+      const displayLabel = rawCh
+        ? ch.attributes.title?.trim()
+          ? `Глава ${rawCh}: ${ch.attributes.title.trim()}`
+          : `Глава ${rawCh}`
+        : ch.attributes.title?.trim()
+        ? ch.attributes.title.trim()
+        : 'Экстра / Ваншот';
+
+      const entry: ChapterListEntry = {
         id: ch.id,
-        chapter: chNum,
+        chapter: chNum || '0',
         volume: ch.attributes.volume ?? null,
-        title: ch.attributes.title?.trim()
-          ? `Глава ${chNum}: ${ch.attributes.title.trim()}`
-          : `Глава ${chNum}`,
+        title: displayLabel,
         pages: ch.attributes.pages,
         publishAt: ch.attributes.publishAt ?? '',
         group: groupName,
+        lang,
       };
-      const existing = byChapterKey.get(chNum);
-      if (!existing || entry.pages > existing.pages) {
-        byChapterKey.set(chNum, entry);
+
+      const existing = byChapterKey.get(dedupeKey);
+      if (
+        !existing ||
+        entry.pages > existing.pages ||
+        (entry.pages === existing.pages && entry.publishAt > existing.publishAt)
+      ) {
+        byChapterKey.set(dedupeKey, entry);
       }
     }
 
-    const chapters = Array.from(byChapterKey.values()).sort((a, b) => {
-      const na = parseFloat(a.chapter);
-      const nb = parseFloat(b.chapter);
-      if (!Number.isNaN(na) && !Number.isNaN(nb)) return na - nb;
-      return a.chapter.localeCompare(b.chapter);
-    });
+    offset += PAGE_SIZE;
+    if (rows.length < PAGE_SIZE) break;
+  }
 
-    return res.json({ chapters });
+  return Array.from(byChapterKey.values()).sort((a, b) => {
+    const na = parseFloat(a.chapter);
+    const nb = parseFloat(b.chapter);
+    if (!Number.isNaN(na) && !Number.isNaN(nb) && na !== nb) return na - nb;
+    return a.chapter.localeCompare(b.chapter);
+  });
+}
+
+// 2. List ALL Chapters for a Manga (paginated RU primary, optional UZ/EN fallback when RU has 0 hosted chapters)
+app.get('/api/ru-manga/:mangaId/chapters', async (req, res) => {
+  try {
+    const mangaId = String(req.params.mangaId ?? '').trim();
+    if (!/^[a-f0-9-]{20,64}$/i.test(mangaId)) {
+      return res.status(400).json({ error: "Manga identifikatori noto'g'ri" });
+    }
+
+    const requestedLang = String(req.query.lang ?? '').trim().toLowerCase();
+    const allowedLangs = new Set(['ru', 'uz', 'en']);
+    const primaryLang = allowedLangs.has(requestedLang) ? requestedLang : 'ru';
+
+    let chapters = await fetchAllHostedChapters(mangaId, primaryLang);
+    let usedLang = primaryLang;
+
+    // If user didn't force a specific language and RU has 0 hosted chapters, fall back to UZ then EN
+    if (chapters.length === 0 && !requestedLang) {
+      for (const fallback of ['uz', 'en']) {
+        const fbChapters = await fetchAllHostedChapters(mangaId, fallback);
+        if (fbChapters.length > 0) {
+          chapters = fbChapters;
+          usedLang = fallback;
+          break;
+        }
+      }
+    }
+
+    return res.json({
+      chapters,
+      total: chapters.length,
+      language: usedLang,
+    });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Boblar yuklash xatosi';
     return res.status(502).json({ error: message });

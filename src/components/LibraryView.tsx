@@ -59,8 +59,17 @@ interface LibraryViewProps {
   mangas: MangaSeries[];
   isQueueRunning: boolean;
   isAutoImporting?: boolean;
+  autoImportProgress?: {
+    loaded: number;
+    total: number;
+    isComplete: boolean;
+    isPaused: boolean;
+  };
+  onToggleAutoImportPause?: () => void;
+  onRestartFullImport?: () => void;
   onOpenReader: (mangaId: string, chapterId: string, pageIndex?: number) => void;
   onOpenMangaFirstChapter: (mangaId: string) => Promise<void>;
+  onOpenManualChapter?: (mangaId: string, chapterId: string) => Promise<void>;
   onLoadRemoteChapter: (
     mangaId: string,
     remoteChapter: { id: string; chapter: string; title: string },
@@ -93,8 +102,12 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   mangas,
   isQueueRunning,
   isAutoImporting = false,
+  autoImportProgress,
+  onToggleAutoImportPause,
+  onRestartFullImport,
   onOpenReader,
   onOpenMangaFirstChapter,
+  onOpenManualChapter,
   onLoadRemoteChapter,
   onOpenImport,
   onOpenCatalog,
@@ -107,13 +120,21 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedGenre, setSelectedGenre] = useState('');
   const [filterStatus, setFilterStatus] = useState<'all' | 'colored' | 'pending'>('all');
+  const [visibleCount, setVisibleCount] = useState(48);
   const [selectedMangaId, setSelectedMangaId] = useState<string | null>(null);
   const [exportingChapterId, setExportingChapterId] = useState<string | null>(null);
   const [openingMangaId, setOpeningMangaId] = useState<string | null>(null);
   const [openError, setOpenError] = useState<string | null>(null);
 
+  // Reset pagination when filters or search change so results stay snappy
+  useEffect(() => {
+    setVisibleCount(48);
+  }, [searchQuery, selectedGenre, filterStatus]);
+
   // Remote chapters state for auto-imported mangas opened in Boblar modal
   const [remoteChapters, setRemoteChapters] = useState<RemoteChapterItem[]>([]);
+  const [remoteChaptersLang, setRemoteChaptersLang] = useState<string>('ru');
+  const [remoteChapterFilter, setRemoteChapterFilter] = useState<string>('');
   const [remoteChaptersLoading, setRemoteChaptersLoading] = useState(false);
   const [remoteChaptersError, setRemoteChaptersError] = useState<string | null>(null);
   const [loadingRemoteChapterId, setLoadingRemoteChapterId] = useState<string | null>(null);
@@ -208,11 +229,14 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     setRemoteChaptersLoading(true);
     setRemoteChaptersError(null);
     setRemoteChapters([]);
+    setRemoteChapterFilter('');
+    setRemoteChaptersLang('ru');
 
     fetch(`/api/ru-manga/${remoteId}/chapters`)
       .then(async (res) => {
         const json = (await res.json()) as {
           chapters?: RemoteChapterItem[];
+          language?: string;
           error?: string;
         };
         if (!res.ok) {
@@ -220,6 +244,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         }
         if (!cancelled) {
           setRemoteChapters(json.chapters ?? []);
+          setRemoteChaptersLang(json.language || 'ru');
         }
       })
       .catch((err) => {
@@ -346,7 +371,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               className="inline-flex items-center gap-2 rounded-lg border border-white/[0.12] px-4 py-3 text-sm font-medium text-zinc-300 transition-colors hover:bg-white/[0.06] cursor-pointer whitespace-nowrap shrink-0"
             >
               <Plus className="h-4 w-4" />
-              <span>Fayl yuklash</span>
+              <span>Manga qo‘shish</span>
             </button>
 
             {globalStats.pendingPages > 0 && (
@@ -453,12 +478,54 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           <div>
             <h2 className="font-display text-2xl font-bold tracking-tight text-zinc-50">
               Manga kutubxonasi
+              <span className="ml-2 font-mono text-sm font-normal text-zinc-400 tabular-nums">
+                ({filteredMangas.length.toLocaleString('ru-RU')})
+              </span>
             </h2>
             <p className="mt-1 text-sm text-zinc-400">
-              {isAutoImporting
+              {autoImportProgress && autoImportProgress.total > 0 && !autoImportProgress.isComplete
+                ? `Barcha mangalar import qilinmoqda: ${autoImportProgress.loaded.toLocaleString('ru-RU')} / ${autoImportProgress.total.toLocaleString('ru-RU')}`
+                : isAutoImporting
                 ? 'Barcha janrdagi mangalar avtomatik yuklanmoqda...'
-                : 'Barcha janrlar avtomatik import qilingan — istalgan mangani bosib rangli o‘qing'}
+                : 'Barcha janrlar import qilingan — istalgan mangani bosib rangli o‘qing'}
             </p>
+            {autoImportProgress && autoImportProgress.total > 0 && (
+              <div className="mt-2.5 flex items-center gap-3 max-w-md">
+                <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-zinc-800">
+                  <div
+                    className={`h-full transition-all duration-300 ${
+                      autoImportProgress.isComplete ? 'bg-emerald-500' : 'bg-rose-500'
+                    }`}
+                    style={{
+                      width: `${Math.min(
+                        100,
+                        Math.round(
+                          (autoImportProgress.loaded / Math.max(1, autoImportProgress.total)) * 100
+                        )
+                      )}%`,
+                    }}
+                  />
+                </div>
+                {!autoImportProgress.isComplete && onToggleAutoImportPause && (
+                  <button
+                    type="button"
+                    onClick={onToggleAutoImportPause}
+                    className="text-xs font-medium text-rose-400 hover:text-rose-300 cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    {autoImportProgress.isPaused ? 'Davom ettirish' : 'To‘xtatish'}
+                  </button>
+                )}
+                {autoImportProgress.isComplete && onRestartFullImport && (
+                  <button
+                    type="button"
+                    onClick={onRestartFullImport}
+                    className="text-xs font-medium text-zinc-400 hover:text-zinc-200 cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    Yangilash
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
@@ -565,8 +632,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             </div>
           </div>
         ) : (
+          <>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-7">
-            {filteredMangas.map((manga) => {
+            {filteredMangas.slice(0, visibleCount).map((manga) => {
               const stats = getMangaStats(manga);
               const pct = stats.total > 0 ? Math.round((stats.colored / stats.total) * 100) : 0;
               const firstChapter = manga.chapters[0];
@@ -673,6 +741,22 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               );
             })}
           </div>
+
+          {filteredMangas.length > visibleCount && (
+            <div className="flex flex-col items-center gap-2 pt-4">
+              <p className="text-xs text-zinc-400 tabular-nums">
+                Ko‘rsatilmoqda: {Math.min(visibleCount, filteredMangas.length).toLocaleString('ru-RU')} / {filteredMangas.length.toLocaleString('ru-RU')} ta manga
+              </p>
+              <button
+                type="button"
+                onClick={() => setVisibleCount((c) => c + 48)}
+                className="inline-flex items-center gap-2 rounded-xl border border-white/[0.14] bg-[#121216] px-6 py-2.5 text-sm font-medium text-zinc-100 transition-colors hover:border-rose-500/60 hover:bg-rose-500/10 cursor-pointer whitespace-nowrap"
+              >
+                <span>Yana ko‘rsatish (+48)</span>
+              </button>
+            </div>
+          )}
+          </>
         )}
       </section>
 
@@ -819,7 +903,14 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                         </button>
                         <button
                           type="button"
-                          onClick={() => {
+                          onClick={async () => {
+                            if (chapter.pages.length === 0 && onOpenManualChapter) {
+                              await onOpenManualChapter(selectedManga.id, chapter.id).catch((err) => {
+                                setOpenError(err instanceof Error ? err.message : "Bobni yuklab bo'lmadi");
+                              });
+                              setSelectedMangaId(null);
+                              return;
+                            }
                             setSelectedMangaId(null);
                             onOpenReader(
                               selectedManga.id,
@@ -884,19 +975,39 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 );
               })}
 
-              {/* Online Russian chapters list for auto-imported mangas */}
+              {/* Online chapters list for auto-imported mangas */}
               {(selectedManga.remoteMangaDexId || selectedManga.id.startsWith('ru-')) && (
                 <div className="space-y-3 pt-2">
-                  <div className="flex items-center justify-between">
-                    <h3 className="font-display text-base font-semibold text-zinc-200">
-                      Onlayn ruscha boblar
-                    </h3>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <h3 className="font-display text-base font-semibold text-zinc-200">
+                        Onlayn boblar
+                      </h3>
+                      {remoteChapters.length > 0 && (
+                        <span className="rounded border border-white/[0.1] bg-white/[0.04] px-1.5 py-0.5 text-[10px] font-mono uppercase text-zinc-300">
+                          {remoteChaptersLang}
+                        </span>
+                      )}
+                    </div>
                     {remoteChapters.length > 0 && (
                       <span className="text-xs font-mono tabular-nums text-zinc-400">
                         {remoteChapters.length} ta bob
                       </span>
                     )}
                   </div>
+
+                  {remoteChapters.length > 10 && (
+                    <div className="relative">
+                      <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
+                      <input
+                        type="text"
+                        value={remoteChapterFilter}
+                        onChange={(e) => setRemoteChapterFilter(e.target.value)}
+                        placeholder="Bob raqami yoki nomi bo‘yicha qidirish..."
+                        className="w-full rounded-lg border border-white/[0.1] bg-[#09090B] pl-9 pr-3 py-2 text-xs text-zinc-100 placeholder-zinc-500 focus:border-rose-500 focus:outline-none"
+                      />
+                    </div>
+                  )}
 
                   {remoteChaptersError && (
                     <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-200">
@@ -907,15 +1018,24 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   {remoteChaptersLoading ? (
                     <div className="flex items-center justify-center gap-2 py-8 text-sm text-zinc-400">
                       <Loader2 className="h-4 w-4 animate-spin text-rose-500" />
-                      <span>Ruscha boblar yuklanmoqda...</span>
+                      <span>Barcha boblar yuklanmoqda...</span>
                     </div>
                   ) : remoteChapters.length === 0 ? (
                     <p className="py-6 text-center text-sm text-zinc-500">
-                      Ushbu manga uchun ochiq ruscha boblar topilmadi.
+                      Ushbu manga uchun ochiq boblar topilmadi.
                     </p>
                   ) : (
                     <div className="space-y-2">
-                      {remoteChapters.map((ch) => {
+                      {remoteChapters
+                        .filter((ch) => {
+                          const q = remoteChapterFilter.trim().toLowerCase();
+                          if (!q) return true;
+                          return (
+                            ch.title.toLowerCase().includes(q) ||
+                            ch.chapter.toLowerCase().includes(q)
+                          );
+                        })
+                        .map((ch) => {
                         const localCh = selectedManga.chapters.find(
                           (c) => c.id === `ruch-${ch.id}`
                         );

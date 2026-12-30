@@ -1,0 +1,355 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Reusable Hardened Helpers
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'yusubjonovfayozbek1@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidColoredPage(data) {
+      return data.keys().hasAll([
+          'pageKey',
+          'mangaId',
+          'chapterId',
+          'pageIndex',
+          'originalUrl',
+          'coloredUrl',
+          'coloredBy',
+          'width',
+          'height',
+          'processingMs',
+          'createdBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'pageKey',
+          'mangaId',
+          'chapterId',
+          'pageIndex',
+          'originalUrl',
+          'coloredUrl',
+          'coloredBy',
+          'width',
+          'height',
+          'processingMs',
+          'createdBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.pageKey)
+        && isValidId(data.mangaId)
+        && isValidId(data.chapterId)
+        && data.pageIndex is int && data.pageIndex >= 0 && data.pageIndex <= 10000
+        && data.originalUrl is string && data.originalUrl.size() >= 1 && data.originalUrl.size() <= 1000
+        && data.coloredUrl is string && data.coloredUrl.size() >= 1 && data.coloredUrl.size() <= 850000
+        && data.coloredBy in ['cloud-ai', 'binitdox', 'local']
+        && data.width is int && data.width >= 1 && data.width <= 8192
+        && data.height is int && data.height >= 1 && data.height <= 8192
+        && data.processingMs is int && data.processingMs >= 0 && data.processingMs <= 600000
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSharedManga(data) {
+      return data.keys().hasAll([
+          'mangaId',
+          'title',
+          'author',
+          'genre',
+          'coverUrl',
+          'createdBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'mangaId',
+          'title',
+          'author',
+          'genre',
+          'coverUrl',
+          'description',
+          'isManual',
+          'remoteMangaDexId',
+          'createdBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.mangaId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 240
+        && data.author is string && data.author.size() >= 1 && data.author.size() <= 160
+        && data.genre is string && data.genre.size() >= 1 && data.genre.size() <= 200
+        && data.coverUrl is string && data.coverUrl.size() <= 150000
+        && (!('description' in data) || (data.description is string && data.description.size() <= 600))
+        && (!('isManual' in data) || data.isManual is bool)
+        && (!('remoteMangaDexId' in data) || (data.remoteMangaDexId is string && data.remoteMangaDexId.size() <= 128))
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSharedChapter(data) {
+      return data.keys().hasAll([
+          'chapterId',
+          'mangaId',
+          'number',
+          'title',
+          'pageCount',
+          'createdBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'chapterId',
+          'mangaId',
+          'number',
+          'title',
+          'pageCount',
+          'createdBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.chapterId)
+        && isValidId(data.mangaId)
+        && data.number is number && data.number >= 0 && data.number <= 10000
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.pageCount is int && data.pageCount >= 1 && data.pageCount <= 500
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSharedPage(data) {
+      return data.keys().hasAll([
+          'pageKey',
+          'mangaId',
+          'chapterId',
+          'pageIndex',
+          'name',
+          'originalUrl',
+          'createdBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'pageKey',
+          'mangaId',
+          'chapterId',
+          'pageIndex',
+          'name',
+          'originalUrl',
+          'createdBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.pageKey)
+        && isValidId(data.mangaId)
+        && isValidId(data.chapterId)
+        && data.pageIndex is int && data.pageIndex >= 0 && data.pageIndex <= 10000
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 200
+        && data.originalUrl is string && data.originalUrl.size() >= 1 && data.originalUrl.size() <= 850000
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['userId', 'displayName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'displayName', 'createdAt', 'updatedAt'])
+        && isValidId(data.userId)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Startup connection check document
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // Shared Colored Pages Cache (non-PII public manga images; verified users save once, everyone reads from DB)
+    match /colored_pages/{pageKey} {
+      allow get: if isValidId(pageKey);
+      allow list: if resource.data.chapterId is string && resource.data.coloredUrl is string;
+
+      allow create: if isVerifiedUser()
+        && isValidId(pageKey)
+        && isValidColoredPage(incoming())
+        && incoming().pageKey == pageKey
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(pageKey)
+        && isValidColoredPage(incoming())
+        && incoming().pageKey == pageKey
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (existing().createdBy == request.auth.uid || isAdmin())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'coloredUrl',
+          'coloredBy',
+          'width',
+          'height',
+          'processingMs',
+          'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedUser()
+        && isValidId(pageKey)
+        && (existing().createdBy == request.auth.uid || isAdmin());
+    }
+
+    // Shared Manga Metadata Index (non-PII public catalog metadata)
+    match /shared_mangas/{mangaId} {
+      allow get: if isValidId(mangaId);
+      allow list: if resource.data.mangaId is string && resource.data.title is string;
+
+      allow create: if isVerifiedUser()
+        && isValidId(mangaId)
+        && isValidSharedManga(incoming())
+        && incoming().mangaId == mangaId
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(mangaId)
+        && isValidSharedManga(incoming())
+        && incoming().mangaId == mangaId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (existing().createdBy == request.auth.uid || isAdmin())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title',
+          'author',
+          'genre',
+          'coverUrl',
+          'description',
+          'isManual',
+          'remoteMangaDexId',
+          'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedUser()
+        && isValidId(mangaId)
+        && (existing().createdBy == request.auth.uid || isAdmin());
+    }
+
+    // Shared Manually Uploaded Chapters (ZIP/CBZ uploads)
+    match /shared_chapters/{chapterId} {
+      allow get: if isValidId(chapterId);
+      allow list: if resource.data.mangaId is string && resource.data.title is string;
+
+      allow create: if isVerifiedUser()
+        && isValidId(chapterId)
+        && isValidSharedChapter(incoming())
+        && incoming().chapterId == chapterId
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(chapterId)
+        && isValidSharedChapter(incoming())
+        && incoming().chapterId == chapterId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (existing().createdBy == request.auth.uid || isAdmin())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'number',
+          'title',
+          'pageCount',
+          'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedUser()
+        && isValidId(chapterId)
+        && (existing().createdBy == request.auth.uid || isAdmin());
+    }
+
+    // Shared Original Pages for Manually Uploaded Chapters
+    match /shared_pages/{pageKey} {
+      allow get: if isValidId(pageKey);
+      allow list: if resource.data.chapterId is string && resource.data.originalUrl is string;
+
+      allow create: if isVerifiedUser()
+        && isValidId(pageKey)
+        && isValidSharedPage(incoming())
+        && incoming().pageKey == pageKey
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if false;
+
+      allow delete: if isVerifiedUser()
+        && isValidId(pageKey)
+        && (existing().createdBy == request.auth.uid || isAdmin());
+    }
+
+    // Isolated User Profiles (PII-free, owner-only)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming())
+        && incoming().userId == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']);
+
+      allow delete: if isVerifiedUser() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // Read-only admin lookup docs (managed strictly in Firebase Console)
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && isValidId(adminId) && request.auth.uid == adminId;
+      allow list, create, update, delete: if false;
+    }
+  }
+}

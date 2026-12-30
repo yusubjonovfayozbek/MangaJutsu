@@ -52,6 +52,20 @@ export async function saveManga(manga: MangaSeries): Promise<void> {
   });
 }
 
+export async function saveMangasBatch(mangas: MangaSeries[]): Promise<void> {
+  if (mangas.length === 0) return;
+  const db = await openDB();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE_MANGAS, 'readwrite');
+    const store = tx.objectStore(STORE_MANGAS);
+    for (const manga of mangas) {
+      store.put(manga);
+    }
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
 export async function deleteMangaFromDB(mangaId: string): Promise<void> {
   const db = await openDB();
   await new Promise<void>((resolve, reject) => {

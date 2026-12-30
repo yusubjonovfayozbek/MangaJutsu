@@ -485,7 +485,9 @@ export const MangaReader: React.FC<MangaReaderProps> = ({
                   </span>
                   <span>
                     {page.coloredUrl
-                      ? page.coloredBy === 'cloud-ai'
+                      ? page.fromDatabase
+                        ? 'Bazadan (tayyor)'
+                        : page.coloredBy === 'cloud-ai'
                         ? 'AI rangli'
                         : page.coloredBy === 'binitdox'
                         ? 'GPU rangli'

@@ -287,7 +287,9 @@ export const QueueView: React.FC<QueueViewProps> = ({
                             {page.status === 'done' && page.coloredUrl ? (
                               <span className="inline-flex items-center gap-1 text-emerald-400">
                                 <CheckCircle2 className="h-3 w-3" />
-                                {page.coloredBy === 'cloud-ai'
+                                {page.fromDatabase
+                                  ? 'Baza'
+                                  : page.coloredBy === 'cloud-ai'
                                   ? 'AI'
                                   : page.coloredBy === 'binitdox'
                                   ? 'GPU'
